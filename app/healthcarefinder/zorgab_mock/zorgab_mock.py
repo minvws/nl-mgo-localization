@@ -1,7 +1,6 @@
-from logging import Logger
+import logging
 from pathlib import Path
 
-import inject
 from fhir.resources.STU3.bundle import Bundle
 
 from app.healthcarefinder.interface import HealthcareFinderAdapter
@@ -14,14 +13,12 @@ from app.healthcarefinder.models import (
 )
 from app.healthcarefinder.zorgab.models import OrganizationModel, OrganizationsModel
 
+logger = logging.getLogger(__name__)
+
 
 class ZorgABMockHydrationAdapter(HealthcareFinderAdapter):
-    @inject.autoparams()
-    def __init__(self, logger: Logger):
-        self.__logger = logger
-
     def search_organizations(self, search: SearchRequest) -> SearchResponse | None:
-        self.__logger.info("Searching Hydrated ZorgAB mock with %s", search.model_dump_json())
+        logger.info("Searching Hydrated ZorgAB mock with %s", search.model_dump_json())
 
         organizations = self.__build_organizations_list()
         if organizations is None:
@@ -52,7 +49,7 @@ class ZorgABMockHydrationAdapter(HealthcareFinderAdapter):
         return organizations
 
     def search_organizations_raw_fhir(self, search: SearchRequest) -> Bundle | None:
-        self.__logger.info("Raw FHIR search is not supported by ZorgABMockHydrationAdapter")
+        logger.info("Raw FHIR search is not supported by ZorgABMockHydrationAdapter")
         return None
 
     def __get_address(self, decoded_organization: OrganizationModel) -> list[Address]:

@@ -7,7 +7,7 @@ router = APIRouter()
 
 
 @router.get("/docs", include_in_schema=False)
-async def custom_swagger_ui_html() -> HTMLResponse:
+async def get_docs() -> HTMLResponse:
     """
     Serves a custom Swagger UI page that is identical to the default FastAPI
     documentation page, with the exception that some inline JavaScript is moved

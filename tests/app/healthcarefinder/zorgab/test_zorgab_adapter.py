@@ -3,8 +3,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+import requests
 from fhir.resources.STU3.bundle import BundleEntry
 from pytest_mock import MockerFixture
+from requests import Session
 from requests.models import Response
 
 from app.addressing.addressing_service import AddressingService
@@ -114,8 +116,7 @@ def test_search_organizations(
     adapter = ZorgABAdapter(
         base_url="https://example.com",
         hydration_service=HydrationService(
-            addressing_service=cast(AddressingService, addressing_service),
-            logger=mocker.Mock(spec=Logger),
+            addressing_service=addressing_service,
         ),
         logger=mocker.Mock(Logger),
         suppress_hydration_errors=False,
@@ -131,6 +132,15 @@ def test_search_organizations(
 
 
 def test_verify_connection_success(mocker: MockerFixture) -> None:
+    health_response = Response()
+    health_response.status_code = 200
+
+    session = Session()
+    mock_session = mocker.Mock(session)
+    mock_session.get.return_value = health_response
+
+    mocker.patch("app.healthcarefinder.zorgab.zorgab.requests.Session", return_value=mock_session)
+
     adapter = ZorgABAdapter(
         base_url="https://example.com/",
         hydration_service=mocker.Mock(),
@@ -138,16 +148,22 @@ def test_verify_connection_success(mocker: MockerFixture) -> None:
         suppress_hydration_errors=True,
     )
 
-    mock_response = mocker.Mock(spec=Response)
-    mock_response.status_code = 200
-    session = cast(Any, adapter)._ZorgABAdapter__session  # type: ignore[explicit-any]
-    mock_get = mocker.patch.object(session, "get", return_value=mock_response)
-
     assert adapter.verify_connection() is True
-    mock_get.assert_called_once_with("https://example.com/fhir/Organization?name=huisarts&address-city=Amsterdam")
+    mock_session.get.assert_called_once_with(
+        "https://example.com/fhir/Organization?name=huisarts&address-city=Amsterdam",
+    )
 
 
 def test_verify_connection_failure_status(mocker: MockerFixture) -> None:
+    health_response = Response()
+    health_response.status_code = 503
+
+    session = Session()
+    mock_session = mocker.Mock(session)
+    mock_session.get.return_value = health_response
+
+    mocker.patch("app.healthcarefinder.zorgab.zorgab.requests.Session", return_value=mock_session)
+
     adapter = ZorgABAdapter(
         base_url="https://example.com",
         hydration_service=mocker.Mock(),
@@ -155,16 +171,21 @@ def test_verify_connection_failure_status(mocker: MockerFixture) -> None:
         suppress_hydration_errors=True,
     )
 
-    mock_response = mocker.Mock(spec=Response)
-    mock_response.status_code = 503
-    session = cast(Any, adapter)._ZorgABAdapter__session  # type: ignore[explicit-any]
-    mocker.patch.object(session, "get", return_value=mock_response)
-
     assert adapter.verify_connection() is False
+    mock_session.get.assert_called_once_with(
+        "https://example.com/fhir/Organization?name=huisarts&address-city=Amsterdam",
+    )
 
 
 def test_verify_connection_request_exception(mocker: MockerFixture) -> None:
-    import requests
+    session = Session()
+    mock_session = mocker.Mock(session)
+    mock_session.get.side_effect = requests.RequestException("boom")
+
+    mocker.patch(
+        "app.healthcarefinder.zorgab.zorgab.requests.Session",
+        return_value=mock_session,
+    )
 
     adapter = ZorgABAdapter(
         base_url="https://example.com",
@@ -172,9 +193,6 @@ def test_verify_connection_request_exception(mocker: MockerFixture) -> None:
         logger=mocker.Mock(Logger),
         suppress_hydration_errors=True,
     )
-
-    session = cast(Any, adapter)._ZorgABAdapter__session  # type: ignore[explicit-any]
-    mocker.patch.object(session, "get", side_effect=requests.RequestException("boom"))
 
     assert adapter.verify_connection() is False
 
@@ -230,8 +248,7 @@ def test_search_organizations_raw_fhir_returns_bundle_entries(
     adapter = ZorgABAdapter(
         base_url="https://example.com",
         hydration_service=HydrationService(
-            addressing_service=cast(AddressingService, addressing_service),
-            logger=mocker.Mock(spec=Logger),
+            addressing_service=addressing_service,
         ),
         logger=mocker.Mock(Logger),
         suppress_hydration_errors=False,

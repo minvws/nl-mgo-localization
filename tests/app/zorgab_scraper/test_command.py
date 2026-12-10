@@ -3,7 +3,7 @@ from argparse import Namespace
 import pytest
 from pytest_mock import MockerFixture
 
-from app.cron.zorgab_healthcare_scrape_command import ZorgABHealthcareScrapeCommand
+from app.cli.commands.zorgab_healthcare_scrape_command import ZorgABHealthcareScrapeCommand
 from app.zorgab_scraper.config import IdentifierSource
 
 
@@ -50,9 +50,8 @@ class TestZorgabScrapeCommand:
             identifier_sources=identifier_sources,
         )
 
-        exit_code = command.run(args)
+        command.run(args)
 
-        assert exit_code == 0
         mock_scraper.run.assert_called_once_with(
             scrape_limit=limit,
             workers=workers,

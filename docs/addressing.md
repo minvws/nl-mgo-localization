@@ -3,11 +3,15 @@
 In order to connect to a healthcare provider, you must first search for this provider. This is done via
 "localization" and uses the `/localization/origanization/search` endpoint. Ultimately, you will receive a healthcare provider ID.
 
+Important: the `auth_endpoint`, `token_endpoint`, and `resource_endpoint`
+fields in the live response are opaque compact JWEs in the current
+implementation, not plaintext URLs. This page describes the logical response
+shape. The actual JWT plus JWE envelope is documented in
+[`dva-target-jwe-flow.md`](./dva-target-jwe-flow.md).
+
 This ID is usually in the form of `test.huisarts.amsterdam@medmij`.
 
-
 This endpoint will return a list of data services provided by the DVA of that healthcare provider.
-
 
 ```json
 

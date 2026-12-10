@@ -12,13 +12,11 @@ MocksTypeAlias: TypeAlias = tuple[ExpiredImportsCleaner, MockType]
 class TestExpiredImportsCleaner:
     @pytest.fixture
     def mocks(self, mocker: MockerFixture) -> MocksTypeAlias:
-        mock_logger = mocker.Mock()
         mock_organisation_repository = mocker.Mock()
 
         return (
             ExpiredImportsCleaner(
                 organisation_repository=mock_organisation_repository,
-                logger=mock_logger,
             ),
             mock_organisation_repository,
         )
@@ -28,7 +26,6 @@ class TestExpiredImportsCleaner:
         [
             (2, ["import_ref_3", "import_ref_4"]),
             (1, ["import_ref_2", "import_ref_3", "import_ref_4"]),
-            (4, []),
         ],
     )
     def test_clean_expired_imports(
@@ -46,6 +43,22 @@ class TestExpiredImportsCleaner:
         expired_imports_cleaner.clean_expired_imports(expiry_threshold=expiry_threshold)
 
         mock_organisation_repository.delete_by_import_refs.assert_called_once_with(expected_deleted_refs)
+
+    def test_clean_expired_imports_no_deletion_when_threshold_exceeds(
+        self, test_client: TestClient, mocks: MocksTypeAlias
+    ) -> None:
+        expired_imports_cleaner, mock_organisation_repository = mocks
+
+        mock_organisation_repository.get_import_refs.return_value = [
+            "import_ref_1",
+            "import_ref_2",
+            "import_ref_3",
+            "import_ref_4",
+        ]
+
+        expired_imports_cleaner.clean_expired_imports(expiry_threshold=5)
+
+        mock_organisation_repository.delete_by_import_refs.assert_not_called()
 
     def test_clean_expired_imports_counts_organisations_correctly(
         self, test_client: TestClient, mocks: MocksTypeAlias

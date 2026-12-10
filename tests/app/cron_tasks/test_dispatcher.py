@@ -25,7 +25,7 @@ class TestCronTaskDispatcher:
         dispatcher = CronTaskDispatcher()
         process = await dispatcher.dispatch(task)
 
-        create_mock.assert_awaited_once_with(sys.executable, "-m", "app.cron", task.name, *task.args)
+        create_mock.assert_awaited_once_with(sys.executable, "-m", "app.cli", task.name, *task.args)
         assert process == mock_process
 
         logger_mock.info.assert_called_once_with(

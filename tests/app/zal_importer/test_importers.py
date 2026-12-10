@@ -3,14 +3,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree.ElementTree import Element, fromstring
 
-from pytest import FixtureRequest, fixture, mark, raises
+from pytest import fixture, mark, raises
 from pytest_mock import MockerFixture, MockType
+from sqlalchemy.orm import Session
 
 from app.db.models import (
     DataService,
     Endpoint,
     Organisation,
 )
+from app.metrics.progress import ProgressReporter
 from app.xml.exceptions import CouldNotTraverse
 from app.xml.services import ElementTraverser
 from app.zal_importer.enums import IdentifyingFeatureType, OrganisationType
@@ -84,12 +86,7 @@ def _create_test_endpoints() -> list[Endpoint]:
 
 class TestOrganisationListImporter:
     @fixture
-    def mocks(
-        self,
-        request: FixtureRequest,
-        mocker: MockerFixture,
-    ) -> OrganisationListMocks:
-        mock_logger = mocker.Mock()
+    def mocks(self, mocker: MockerFixture) -> OrganisationListMocks:
         org_repo, data_repo, sys_repo, endpoint_repo = _create_mock_repositories(mocker)
 
         importer = OrganisationListImporter(
@@ -97,7 +94,8 @@ class TestOrganisationListImporter:
             data_service_repository=data_repo,
             system_role_repository=sys_repo,
             endpoint_repository=endpoint_repo,
-            logger=mock_logger,
+            session=mocker.Mock(spec=Session),
+            progress_reporter=mocker.Mock(spec=ProgressReporter),
         )
 
         return OrganisationListMocks(
@@ -237,7 +235,6 @@ class TestOrganisationListImporter:
 class TestOrganisationJoinListImporter:
     @fixture
     def mocks(self, mocker: MockerFixture) -> OrganisationJoinListMocks:
-        mock_logger = mocker.Mock()
         org_repo, data_repo, _, _ = _create_mock_repositories(mocker)
         mock_identifying_feature_repo = mocker.Mock()
         mock_identifying_feature_repo.has_one_by_import_ref.return_value = False
@@ -246,7 +243,8 @@ class TestOrganisationJoinListImporter:
             organisation_repository=org_repo,
             data_service_repository=data_repo,
             identifying_feature_repository=mock_identifying_feature_repo,
-            logger=mock_logger,
+            session=mocker.Mock(),
+            progress_reporter=mocker.Mock(spec=ProgressReporter),
         )
 
         return OrganisationJoinListMocks(

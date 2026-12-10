@@ -13,6 +13,8 @@ services:
             - pgo_load
         security_opt:
             - no-new-privileges:true
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
 
     postgres:
         image: postgres:14.10-bookworm

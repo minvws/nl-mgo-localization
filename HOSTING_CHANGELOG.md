@@ -2,6 +2,40 @@
 
 ## [NEXT FUTURE RELEASE]
 
+## [v0.21.0]
+
+### Changed
+
+- CONF: `app.env` :str
+    - The `staging` enum value was renamed to `acc` to better align with iRealisatie environment designation
+
+## [v0.20.0]
+
+### Changed
+
+- The `app.cron` module has been renamed to `app.cli`. As a result, all cron jobs must now be executed using `python -m app.cli <command>` instead of `python -m cron <command>`.
+
+## [v0.19.0]
+
+### Added
+
+- A new command, `mock-search-index:update`, has been added to export mock-only search index files:
+    - `static/search/mock-organizations.json`: file with mocked organizations.
+    - `static/search/mock-endpoints.json`: file with mocked encrypted endpoints.
+    - These file paths must be stored in persistent storage and preserved across releases.
+    - The new command can be run using: `python -m app.cron mock-search-index:update`.
+    - This command needs to be run manually every time the mock files are modified.
+
+- CONF: `app.env` :str
+    - Must be set per environment so when enabled StatsD metric prefixes are correct (`load.<env>`).
+    - Test environment: `test`
+    - Acceptance environment: `staging`
+
+### Removed
+
+    - CONF: `search_indexation.mock_organizations_path` (replaced with constant)
+    - CONF: `search_indexation.mock_addressing_path` (replaced with constant)
+
 ## [v0.18.0]
 
 ### Changed
@@ -9,6 +43,14 @@
 - `version.json` is now delivered from `/version.json`.
     - Update the hosting/web-server configuration so `/version.json` is served directly from the packaged `public/version.json` asset.
     - The application homepage (`/`) no longer exposes release metadata and now only shows the service name.
+
+## [v0.17.0]
+
+- N.A.
+
+## [v0.16.0]
+
+- N.A.
 
 ## [v0.17.0]
 

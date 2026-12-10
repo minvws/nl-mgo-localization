@@ -11,5 +11,6 @@ static/search_index.json
 storage/benchmarks/
 data
 resources/agb-csv.csv
-resources/zakl.xml
-resources/zal.xml
+resources/zakl*.xml
+resources/zal*.xml
+tmp/

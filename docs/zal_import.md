@@ -5,10 +5,10 @@ There are two types of MedMij List:
 - ZAL ("ZorgAanbiederLijst", meaning healthcare provider list)
 - ZKL ("ZorgaanbiederKoppelLijst", meaning healthcare provider relation list)
 
-To import ZALs or ZKLs into the system, first obtain them from MedMij, then use the `organisation:import` cron command.
+To import ZALs or ZKLs into the system, first obtain them from MedMij, then use the `organisation:import` command.
 
 ```shell
-    python -m app.cron organisation:import <xml-file>
+    python -m app.cli organisation:import <xml-file>
 ```
 
 The import script will determine the type of MedMij List based on the XML and process it accordingly.

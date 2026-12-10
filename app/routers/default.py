@@ -6,5 +6,5 @@ router = APIRouter()
 
 
 @router.get("/")
-def get_service_name() -> Response:
+def homepage() -> Response:
     return Response(APP_NAME)

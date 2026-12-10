@@ -1,5 +1,4 @@
-from logging import Logger
-from typing import Any, Generator, cast
+from typing import Any, Generator
 
 import pytest
 from faker import Faker
@@ -141,11 +140,10 @@ def create_fhir_organization_with_valueless_type() -> FhirOrganization:
 @pytest.mark.usefixtures("bindings")
 def test_hydrate_to_organization(mocker: MockerFixture, create_fhir_organization_full: FhirOrganization) -> None:
     hydration_service = HydrationService(
-        addressing_service=cast(
-            AddressingService,
-            AddressingMockAdapter(),
+        addressing_service=AddressingMockAdapter(  # type: ignore[arg-type]
+            mock_base_url="http://mock-base-url",
+            endpoint_jwe_wrapper=mocker.Mock(),
         ),
-        logger=mocker.Mock(spec=Logger),
     )
     org = hydration_service.hydrate_to_organization(create_fhir_organization_full)
 
@@ -156,12 +154,10 @@ def test_hydrate_to_organization(mocker: MockerFixture, create_fhir_organization
 
 @pytest.mark.usefixtures("bindings")
 def test_hydrate_to_organization_missing_address(
-    mocker: MockerFixture,
     create_fhir_organization_without_address: FhirOrganization,
 ) -> None:
     hydration_service = HydrationService(
-        addressing_service=cast(AddressingService, AddressingMockAdapter()),
-        logger=mocker.Mock(spec=Logger),
+        addressing_service=AddressingMockAdapter(),  # type: ignore[call-arg, arg-type]
     )
     org = hydration_service.hydrate_to_organization(create_fhir_organization_without_address)
 
@@ -184,8 +180,7 @@ def test_hydrate_to_organization_uses_random_uuid_for_missing_identifier(
     random_uuid = faker.uuid4()
     mocker.patch("app.healthcarefinder.zorgab.hydration_service.uuid4", return_value=random_uuid)
     hydration_service = HydrationService(
-        addressing_service=cast(AddressingService, addressing_mock_adapter),
-        logger=mocker.Mock(spec=Logger),
+        addressing_service=addressing_mock_adapter,  # type: ignore[arg-type]
     )
 
     org = hydration_service.hydrate_to_organization(create_fhir_organization_without_identifier)
@@ -201,7 +196,6 @@ def test_hydrate_to_organization_no_matching_organization(
 
     hydration_service = HydrationService(
         addressing_service=addressing_service,
-        logger=mocker.Mock(spec=Logger),
     )
     org = hydration_service.hydrate_to_organization(create_fhir_organization_full)
 
@@ -226,7 +220,6 @@ def test_hydrate_to_organization_matching_organization(
 
     hydration_service = HydrationService(
         addressing_service=addressing_service,
-        logger=mocker.Mock(spec=Logger),
     )
     org = hydration_service.hydrate_to_organization(create_fhir_organization_full)
 
@@ -240,8 +233,7 @@ def test_hydrate_to_organization_handles_type_without_values(
     bindings: Generator[None, None, None],
 ) -> None:
     hydration_service = HydrationService(
-        addressing_service=cast(AddressingService, AddressingMockAdapter()),
-        logger=mocker.Mock(spec=Logger),
+        addressing_service=AddressingMockAdapter(),  # type: ignore[call-arg, arg-type]
     )
     org = hydration_service.hydrate_to_organization(create_fhir_organization_with_valueless_type)
 
@@ -274,10 +266,7 @@ def test_hydrate_to_organization_with_empty_address_extension(mocker: MockerFixt
         id_type="agb-z",
         id_value="71025100",
     )
-    hydration_service = HydrationService(
-        addressing_service=addressing_service,
-        logger=mocker.Mock(spec=Logger),
-    )
+    hydration_service = HydrationService(addressing_service=addressing_service)
     org = hydration_service.hydrate_to_organization(fhir_organization)
     assert isinstance(org, LoadOrganization)
     assert org.display_name == "Acme Corporation"
@@ -307,10 +296,7 @@ def test_get_organization_identifier_prefers_agb(mocker: MockerFixture) -> None:
     )
     addressing_service.search_by_agb.return_value = agb_entry
 
-    hydration_service = HydrationService(
-        addressing_service=addressing_service,
-        logger=mocker.Mock(spec=Logger),
-    )
+    hydration_service = HydrationService(addressing_service=addressing_service)
 
     data_service_entry, identification = hydration_service._get_organization_identifier(fhir_organization)
 
@@ -344,7 +330,6 @@ def test_get_organization_identifier_falls_back_to_ura(mocker: MockerFixture) ->
 
     hydration_service = HydrationService(
         addressing_service=addressing_service,
-        logger=mocker.Mock(spec=Logger),
     )
 
     data_service_entry, identification = hydration_service._get_organization_identifier(fhir_organization)

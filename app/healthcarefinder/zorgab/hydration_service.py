@@ -1,4 +1,3 @@
-from logging import Logger
 from typing import Any, Callable, List, Tuple
 from uuid import uuid4
 
@@ -22,9 +21,8 @@ from app.healthcarefinder.models import Address, CType, GeoLocation, Identificat
 
 
 class HydrationService:
-    def __init__(self, addressing_service: AddressingService, logger: Logger):
+    def __init__(self, addressing_service: AddressingService):
         self.__addressing_service = addressing_service
-        self.__logger = logger
 
     def hydrate_to_organization(self, fhir_organization: FhirOrganization) -> Organization:
         """

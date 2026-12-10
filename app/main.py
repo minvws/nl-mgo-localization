@@ -7,16 +7,17 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from mgo_metric_service import MetricsClient
 
 from app.benchmark.router import router as benchmark_router
 from app.bindings import configure_bindings
 from app.config.factories import get_config
 from app.config.models import Config
-from app.constants import APP_NAME
+from app.constants import APP_NAME, STATIC_PATH
 from app.cron_tasks import CronCommands, CronTaskOrchestrator
 from app.demo.routers import router as demo_router
 from app.docs.routers import router as docs_router
-from app.path import project_root
+from app.middleware import HTTPMetricMiddleware
 from app.routers.default import router as default_router
 from app.routers.health import router as health_router
 from app.routers.location import router as location_router
@@ -87,7 +88,7 @@ def create_fastapi_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    app.mount("/static", StaticFiles(directory=project_root("static")), name="static")
+    app.mount("/static", StaticFiles(directory=STATIC_PATH), name="static")
 
     routers = [
         demo_router,
@@ -101,6 +102,10 @@ def create_fastapi_app() -> FastAPI:
     for router in routers:
         app.include_router(router)
 
+    app.add_middleware(
+        HTTPMetricMiddleware,
+        metrics_client=inject.instance(MetricsClient),
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

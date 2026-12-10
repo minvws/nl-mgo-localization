@@ -1,27 +1,29 @@
 import json
+import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
-from logging import Logger
 from typing import Any
 from xml.etree.ElementTree import Element
 
 import inject
 from sqlalchemy.orm import Session
 
-from app.cron.utils import print_progress_bar
 from app.db.models import Organisation
 from app.db.repositories import (
     DataServiceRepository,
-    DbEndpointRepository,
+    EndpointRepository,
     IdentifyingFeatureRepository,
     OrganisationRepository,
     SystemRoleRepository,
 )
+from app.metrics.progress import ProgressReporter
 from app.xml.exceptions import CouldNotTraverse
 from app.xml.services import ElementTraverser
 from app.zal_importer.exceptions import CouldNotImportOrganisations
 
 from .enums import IdentifyingFeatureType, OrganisationType
+
+logger = logging.getLogger(__name__)
 
 
 class OrganisationImporter(ABC):
@@ -37,22 +39,29 @@ class OrganisationImporter(ABC):
 
 
 class OrganisationListImporter(OrganisationImporter):
-    @inject.autoparams()
+    @inject.autoparams(
+        "organisation_repository",
+        "data_service_repository",
+        "system_role_repository",
+        "endpoint_repository",
+        "session",
+        "progress_reporter",
+    )
     def __init__(
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
         system_role_repository: SystemRoleRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         session: Session,
-        logger: Logger,
+        progress_reporter: ProgressReporter,
     ) -> None:
         self.__organisation_repository = organisation_repository
         self.__data_service_repository = data_service_repository
         self.__system_role_repository = system_role_repository
         self.__endpoint_repository = endpoint_repository
         self.__session = session
-        self.__logger = logger
+        self.__progress_reporter = progress_reporter
 
     def process_xml(self, traverser: ElementTraverser) -> None:
         import_reference = self._create_import_reference(traverser)
@@ -60,22 +69,27 @@ class OrganisationListImporter(OrganisationImporter):
         if self.__organisation_repository.has_one_by_import_ref(import_reference):
             raise CouldNotImportOrganisations.because_import_reference_exists(import_reference)
 
-        self.__logger.info(f"Start import: type = {traverser.get_root_element_name()}, reference = {import_reference}")
+        logger.info(f"Start import: type = {traverser.get_root_element_name()}, reference = {import_reference}")
 
         try:
             self.__process_xml(traverser, import_reference)
             self.__session.commit()
-            self.__logger.info("Successfully imported data with reference = %s", import_reference)
-        except Exception as e:
+            logger.info("Successfully imported data with reference = %s", import_reference)
+        except Exception:
             self.__session.rollback()
-            self.__logger.error("Failed to import data with reference = %s: %s", import_reference, e)
-            raise e
+            logger.exception("Failed to import data with reference = %s", import_reference)
+            raise
 
-    def __process_xml(self, traverser: ElementTraverser, import_reference: str) -> None:
+    def __process_xml(
+        self,
+        traverser: ElementTraverser,
+        import_reference: str,
+    ) -> None:
         elements = traverser.get_nested_elements(name="Zorgaanbieders/Zorgaanbieder")
         total_elements = len(elements)
-        for progress, organisation_element in enumerate(elements):
-            print_progress_bar(progress, total_elements)
+
+        for idx, organisation_element in enumerate(elements):
+            self.__progress_reporter.report(idx + 1, total_elements)
 
             organisation = self.__organisation_repository.create(
                 import_ref=import_reference,
@@ -135,20 +149,26 @@ class OrganisationListImporter(OrganisationImporter):
 
 
 class OrganisationJoinListImporter(OrganisationImporter):
-    @inject.autoparams()
+    @inject.autoparams(
+        "organisation_repository",
+        "data_service_repository",
+        "identifying_feature_repository",
+        "session",
+        "progress_reporter",
+    )
     def __init__(
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
         identifying_feature_repository: IdentifyingFeatureRepository,
         session: Session,
-        logger: Logger,
+        progress_reporter: ProgressReporter,
     ) -> None:
         self.__organisation_repository = organisation_repository
         self.__data_service_repository = data_service_repository
         self.__identifying_feature_repository = identifying_feature_repository
         self.__session = session
-        self.__logger = logger
+        self.__progress_reporter = progress_reporter
 
     def process_xml(self, traverser: ElementTraverser) -> None:
         import_reference = self._create_import_reference(traverser)
@@ -156,22 +176,28 @@ class OrganisationJoinListImporter(OrganisationImporter):
         if self.__identifying_feature_repository.has_one_by_import_ref(import_reference):
             raise CouldNotImportOrganisations.because_import_reference_exists(import_reference)
 
-        self.__logger.info(f"Start import: type = {traverser.get_root_element_name()}, reference = {import_reference}")
+        logger.info("Start import: type = %s, reference = %s", traverser.get_root_element_name(), import_reference)
 
         try:
             self.__process_xml(traverser, import_reference)
             self.__session.commit()
-            self.__logger.info("Successfully imported data with reference = %s", import_reference)
-        except Exception as e:
+            logger.info("Successfully imported data with reference = %s", import_reference)
+        except Exception:
             self.__session.rollback()
-            self.__logger.error("Failed to import data with reference = %s: %s", import_reference, e)
-            raise e
+            logger.exception("Failed to import data with reference = %s", import_reference)
+            raise
 
-    def __process_xml(self, traverser: ElementTraverser, import_reference: str) -> None:
+    def __process_xml(
+        self,
+        traverser: ElementTraverser,
+        import_reference: str,
+    ) -> None:
         elements = traverser.get_nested_elements(name="Zorgaanbieders/Zorgaanbieder")
-        total_elements = len(elements)
-        for progress, organisation_element in enumerate(elements):
-            print_progress_bar(progress, total_elements)
+        total = len(elements)
+
+        for idx, organisation_element in enumerate(elements):
+            self.__progress_reporter.report(idx + 1, total)
+
             organisation = self.__get_organisation(traverser, organisation_element)
 
             if organisation is None:
@@ -203,7 +229,7 @@ class OrganisationJoinListImporter(OrganisationImporter):
                 )
 
                 if data_service is None:
-                    self.__logger.warning(
+                    logger.warning(
                         "No DataService found for organisation %s with external ID '%s'",
                         organisation.id,
                         data_service_external_id,
@@ -220,7 +246,7 @@ class OrganisationJoinListImporter(OrganisationImporter):
         organisation = self.__organisation_repository.find_one_by_name(organisation_name)
 
         if organisation is None:
-            self.__logger.warning(f"No Organisation found with name '{organisation_name}'")
+            logger.warning(f"No Organisation found with name '{organisation_name}'")
 
         return organisation
 

@@ -2,7 +2,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from app.addressing.addressing_service import AddressingService
-from app.config.models import HealthcareAdapterType
+from app.config.models import Config, HealthcareAdapterType
 from app.exceptions.config_exception import ConfigException
 from app.healthcarefinder.factory import HealthcareFinderAdapterFactory
 from app.healthcarefinder.mock.adapter import MockHealthcareFinderAdapter
@@ -25,29 +25,19 @@ class TestFactory:
         adapter_type: HealthcareAdapterType,
         expected: type[object],
         mocker: MockerFixture,
+        config: Config,
     ) -> None:
-        mock_addressing_service = mocker.Mock(AddressingService)
-        configure_bindings(
-            lambda binder: binder.bind(
-                AddressingService,
-                mock_addressing_service,
-            )
-        )
+        configure_bindings(config=config)
 
-        factory = HealthcareFinderAdapterFactory()
+        mock_addressing_service = mocker.Mock(AddressingService)
+        factory = HealthcareFinderAdapterFactory(mock_addressing_service, config)
         adapter = factory.create(adapter_type)
 
         assert isinstance(adapter, expected)
 
-    def test_throws_config_exception_for_invalid_adapter_type(self, mocker: MockerFixture) -> None:
+    def test_throws_config_exception_for_invalid_adapter_type(self, mocker: MockerFixture, config: Config) -> None:
         mock_addressing_service = mocker.Mock(AddressingService)
-        configure_bindings(
-            lambda binder: binder.bind(
-                AddressingService,
-                mock_addressing_service,
-            )
-        )
-        factory = HealthcareFinderAdapterFactory()
+        factory = HealthcareFinderAdapterFactory(mock_addressing_service, config)
 
         mock_healthcare_adapter_type = mocker.patch("app.config.models.HealthcareAdapterType")
         mock_healthcare_adapter_type.__getitem__.return_value = "invalid"

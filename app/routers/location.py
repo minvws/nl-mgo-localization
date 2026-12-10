@@ -14,7 +14,7 @@ router = APIRouter()
     summary="Search for organizations based on the search parameters",
     tags=["localization"],
 )
-def read_item_text_search(
+def search_organizations(
     search: SearchRequest,
     finder: HealthcareFinder = resolve_instance(HealthcareFinder),
 ) -> SearchResponse:

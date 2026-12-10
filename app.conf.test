@@ -1,5 +1,6 @@
 # Global application settings
 [app]
+env=test
 # Adapter to use to fetch ZorgAB data  (mock | mock_zorgab_hydrated | zorgab)
 healthcare_adapter=zorgab
 # Adapter to use to fetch addressing data (mock | zal)

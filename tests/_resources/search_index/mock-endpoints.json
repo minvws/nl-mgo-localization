@@ -1,0 +1,6 @@
+{
+    "1": "https://{{DVA_MOCK_URL}}/clashing-resource",
+    "9999999990000001": "https://{{DVA_MOCK_URL}}/resource",
+    "9999999990000002": "https://{{DVA_MOCK_URL}}/token",
+    "9999999990000003": "https://{{DVA_MOCK_URL}}/resource"
+}

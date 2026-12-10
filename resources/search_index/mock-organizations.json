@@ -344,6 +344,26 @@
         ]
     },
     {
+        "id": "mock-pdfa-met-attachment-reference",
+        "medmij_id": "pdfa.met-attachment-reference",
+        "name": "PDFA met attachment reference",
+        "care_type": "Huisarts",
+        "city": "STAD",
+        "postal_code": "1000AB",
+        "address": "Straatnaam 123A\n1000AB STAD",
+        "geo_lat": 53.21864104881037,
+        "geo_lng": 6.567660572054596,
+        "search_blob": "testtest",
+        "data_services": [
+            {
+                "id": "51",
+                "auth_endpoint": "999999999999511",
+                "token_endpoint": "999999999999511",
+                "resource_endpoint": "999999999999511"
+            }
+        ]
+    },
+    {
         "id": "mock-qualification-bglz",
         "medmij_id": "bglz.qualification",
         "name": "Kwalificatie Medmij: BGLZ",

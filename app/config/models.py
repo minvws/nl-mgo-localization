@@ -1,6 +1,6 @@
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -27,7 +27,25 @@ class AddressingAdapterType(str, Enum):
     zal = "zal"
 
 
+class AppEnvironment(str, Enum):
+    development = "development"
+    test = "test"
+    acc = "acc"
+    production = "production"
+
+
+class NoOpMetricConfig(BaseModel):
+    adapter: Literal["noop"] = "noop"
+
+
+class StatsDMetricConfig(BaseModel):
+    adapter: Literal["statsd"] = "statsd"
+    host: str
+    port: int
+
+
 class ConfigApp(BaseModel):
+    env: AppEnvironment
     healthcare_adapter: HealthcareAdapterType = Field(default=HealthcareAdapterType.mock)
     addressing_adapter: AddressingAdapterType = Field(default=AddressingAdapterType.mock)
     uvicorn_app: bool = Field(default=False)
@@ -95,8 +113,6 @@ class NormalizationConfig(BaseModel):
 
 class SearchIndexationConfig(BaseModel):
     include_mock_organizations: bool = Field(default=False)
-    mock_organizations_path: Path = Field(default=Path("resources/search_index/mock-organizations.json"))
-    mock_addressing_path: Path = Field(default=Path("resources/search_index/mock-endpoints.json"))
 
 
 class Config(BaseModel):
@@ -112,3 +128,4 @@ class Config(BaseModel):
     normalization: NormalizationConfig = NormalizationConfig()
     benchmark: BenchmarkConfig = BenchmarkConfig()
     search_indexation: SearchIndexationConfig = SearchIndexationConfig()
+    metric: StatsDMetricConfig | NoOpMetricConfig = Field(discriminator="adapter", default_factory=NoOpMetricConfig)

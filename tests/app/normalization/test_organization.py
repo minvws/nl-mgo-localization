@@ -13,13 +13,19 @@ from app.fhir_uris import (
     FHIR_NAMINGSYSTEM_URA,
     FHIR_STRUCTUREDEFINITION_GEOLOCATION,
 )
+from app.metrics.progress import ProgressReporter
 from app.normalization.bundle import BundleNormalizer
-from app.normalization.decorators import CreateSearchBlobFieldPostProcessor
+from app.normalization.decorators import (
+    CreateSearchBlobFieldPostProcessor,
+    DeduplicateAliasesPostProcessor,
+    RemoveEphemeralFields,
+)
 from app.normalization.fields import extract_care_type, extract_geo_lat, extract_geo_lng
 from app.normalization.models import NormalizedOrganization
-from app.normalization.organization_normalizer import (
+from app.normalization.organization import (
     OrganizationNormalizer,
 )
+from app.normalization.services import GeoCoordinateService
 from app.normalization.utils import find_physical_address
 from app.zal_importer.enums import IdentifyingFeatureType, OrganisationType
 from tests.utils import clear_bindings, configure_bindings
@@ -34,21 +40,6 @@ def configure_injector() -> Generator[None, None, None]:
     configure_bindings()
     yield
     clear_bindings()
-
-
-@pytest.fixture
-def bundle_normalizer() -> BundleNormalizer:
-    return BundleNormalizer()  # type: ignore[no-any-return]
-
-
-class DummyGeo:
-    def convert_dutch_grid_to_wgs84(self, dutch_grid_coordinates: dict[str, float]) -> tuple[float, float]:
-        return 0.0, 0.0
-
-
-@pytest.fixture
-def dummy_geo() -> DummyGeo:
-    return DummyGeo()
 
 
 ORG_15196_AGB_CODE = "01057739"
@@ -175,169 +166,155 @@ def populate_db_with_mock_data(db_session: Session) -> None:
     db_session.flush()
 
 
-@pytest.mark.usefixtures("populate_db_with_mock_data")
-def test_bundle_normalization(bundle_normalizer: BundleNormalizer) -> None:
-    result = bundle_normalizer.normalize(bundle)
+class TestOrganizationNormalization:
+    @pytest.mark.usefixtures("populate_db_with_mock_data")
+    def test_bundle_normalization(self, mocker: MockerFixture) -> None:
+        bundle_normalizer = BundleNormalizer(
+            organization_normalizer=OrganizationNormalizer(),
+            progress_reporter=mocker.Mock(spec=ProgressReporter),
+        )
+        result = bundle_normalizer.normalize(bundle)
 
-    assert len(result) == 2
-    assert result[0]["id"] == "agb:01057739"
-    assert result[1]["id"] == "ura:00061434"
-    assert result[0]["name"] == "Huisartsenpraktijk Wauters en Winkel"
-    assert "rijen" in result[0]["city"]
-    assert "st. willebrod" in result[1]["city"]
-    assert isinstance(result[0]["geo_lat"], float) or result[0]["geo_lat"] is None
-    assert isinstance(result[0]["geo_lng"], float) or result[0]["geo_lng"] is None
+        assert len(result) == 2
+        assert result[0]["id"] == "agb:01057739"
+        assert result[1]["id"] == "ura:00061434"
+        assert result[0]["name"] == "Huisartsenpraktijk Wauters en Winkel"
+        assert "rijen" in result[0]["city"]
+        assert "st. willebrod" in result[1]["city"]
+        assert isinstance(result[0]["geo_lat"], float) or result[0]["geo_lat"] is None
+        assert isinstance(result[0]["geo_lng"], float) or result[0]["geo_lng"] is None
 
-    # Should remove '(zelfstandig of groepspraktijk)' from care_type
-    assert result[1]["care_type"] == "Huisartspraktijk"
+        # Should remove '(zelfstandig of groepspraktijk)' from care_type
+        assert result[1]["care_type"] == "Huisartspraktijk"
 
-    first_search_blob = result[0]["search_blob"]
-    assert "Huisartsen" in first_search_blob
-    assert "Wauters en Winkel" in first_search_blob
-    assert "huisarts mf winkel" in first_search_blob
-    assert "rijen" in first_search_blob
-    assert "huisartsenpraktijk winkel en wauters" in first_search_blob.lower()
-    assert "5121CM" in first_search_blob
-    assert "Regentenstraat 21" in first_search_blob
+        first_search_blob = result[0]["search_blob"]
+        assert "Huisartsen" in first_search_blob
+        assert "Wauters en Winkel" in first_search_blob
+        assert "huisarts mf winkel" in first_search_blob
+        assert "rijen" in first_search_blob
+        assert "huisartsenpraktijk winkel en wauters" in first_search_blob.lower()
+        assert "5121CM" in first_search_blob
+        assert "Regentenstraat 21" in first_search_blob
 
-    second_search_blob = result[1]["search_blob"]
-    assert "Huisartspraktijk" in second_search_blob
-    assert "CB Steendijk" in second_search_blob
-    assert "st willebrod" in second_search_blob
-    assert "7951DT" in second_search_blob
-    assert "JC van Andelweg 2-A" in second_search_blob
+        second_search_blob = result[1]["search_blob"]
+        assert "Huisartspraktijk" in second_search_blob
+        assert "CB Steendijk" in second_search_blob
+        assert "st willebrod" in second_search_blob
+        assert "7951DT" in second_search_blob
+        assert "JC van Andelweg 2-A" in second_search_blob
 
-    # Normalized data service endpoints
-    assert "data_services" in result[0]
-    data_service = result[0]["data_services"][0]
+        # Normalized data service endpoints
+        assert "data_services" in result[0]
+        data_service = result[0]["data_services"][0]
 
-    # Check if all chars are digits
-    assert data_service["id"] == "48"
-    assert "auth_endpoint" in data_service and isinstance(data_service["auth_endpoint"], str)
-    assert "token_endpoint" in data_service and isinstance(data_service["token_endpoint"], str)
-    assert "resource_endpoint" in data_service and isinstance(data_service["resource_endpoint"], str)
+        # Check if all chars are digits
+        assert data_service["id"] == "48"
+        assert "auth_endpoint" in data_service and isinstance(data_service["auth_endpoint"], str)
+        assert "token_endpoint" in data_service and isinstance(data_service["token_endpoint"], str)
+        assert "resource_endpoint" in data_service and isinstance(data_service["resource_endpoint"], str)
 
-    """
-    Even though the second organization in the bundle has a AGB code corresponding to a database record,
-    only the first identifying feature is used, which is the URA code, thus `data_services` is omitted.
-    """
-    assert "data_services" not in result[1]
+        """
+        Even though the second organization in the bundle has a AGB code corresponding to a database record,
+        only the first identifying feature is used, which is the URA code, thus `data_services` is omitted.
+        """
+        assert "data_services" not in result[1]
 
-
-def test_create_search_blob_field_uses_pipe_separator() -> None:
-    normalized_organization: NormalizedOrganization = {
-        "care_type": "Type",
-        "name": "Name",
-        "city": "City",
-        "aliases": ["alias1", "alias2"],
-        "postal_code": "1234AB",
-        "address": "Street 1",
-    }
-
-    CreateSearchBlobFieldPostProcessor()(normalized_organization)
-
-    expected = "Type Name City | alias1 | alias2 | 1234AB | Street 1"
-    assert normalized_organization["search_blob"] == expected
-
-
-def test_extractors_handling_defaults() -> None:
-    organization_data: dict[str, Any] = {  # type: ignore[explicit-any]
-        "resourceType": "Organization",
-        "id": "123",
-        # Missing name -> name should become empty string
-        # Missing alias -> aliases should become empty list
-        "type": [],  # care_type -> ""
-        "address": [{}],
-    }
-
-    fhir_organization = Organization.model_validate(organization_data)
-    normalized_organization = OrganizationNormalizer().normalize(fhir_organization)
-    assert normalized_organization["id"] == "123"
-    assert normalized_organization["name"] == ""
-    assert normalized_organization["care_type"] == ""
-    assert normalized_organization["city"] == ""
-    assert normalized_organization["postal_code"] == ""
-    assert normalized_organization["address"] is None
-    assert normalized_organization["geo_lat"] is None and normalized_organization["geo_lng"] is None
-
-
-@pytest.mark.usefixtures("db_session")
-def test_normalize_returns_complete_normalized_organization() -> None:
-    organization = Organization.model_validate(
-        {
+    def test_extractors_handling_defaults(self) -> None:
+        organization_data: dict[str, Any] = {  # type: ignore[explicit-any]
             "resourceType": "Organization",
-            "id": "01057739",
-            "identifier": [{"system": FHIR_NAMINGSYSTEM_AGB_Z, "value": "01057739"}],
-            "type": [{"coding": [{"display": "Huisartspraktijk"}]}],
-            "name": "Huisartsenpraktijk Wauters en Winkel",
-            "alias": ["HUISARTSENPRAKTIJK WINKEL EN WAUTERS"],
-            "address": [
-                {
-                    "line": ["Regentenstraat 21"],
-                    "city": "RIJEN",
-                    "postalCode": "5121CM",
-                    "extension": [
-                        {
-                            "url": FHIR_STRUCTUREDEFINITION_GEOLOCATION,
-                            "extension": [
-                                {"url": "latitude", "valueDecimal": 122164.746},
-                                {"url": "longitude", "valueDecimal": 400181.265},
-                            ],
-                        }
-                    ],
-                }
-            ],
+            "id": "123",
+            # Missing name -> name should become empty string
+            # Missing alias -> aliases should become empty list
+            "type": [],  # care_type -> ""
+            "address": [{}],
         }
-    )
 
-    normalized_organization = OrganizationNormalizer().normalize(organization)
+        fhir_organization = Organization.model_validate(organization_data)
+        normalized_organization = OrganizationNormalizer().normalize(fhir_organization)
+        assert normalized_organization["id"] == "123"
+        assert normalized_organization["name"] == ""
+        assert normalized_organization["care_type"] == ""
+        assert normalized_organization["city"] == ""
+        assert normalized_organization["postal_code"] == ""
+        assert normalized_organization["address"] is None
+        assert normalized_organization["geo_lat"] is None and normalized_organization["geo_lng"] is None
 
-    optional_fields = ["data_services", "aliases", "medmij_id"]
-    nullable_fields = ["address", "geo_lat", "geo_lng"]
-    for field in NormalizedOrganization.__annotations__:
-        if field in optional_fields:
-            # Optional fields may not be present
-            continue
+    @pytest.mark.usefixtures("db_session")
+    def test_normalize_returns_complete_normalized_organization(self) -> None:
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "01057739",
+                "identifier": [{"system": FHIR_NAMINGSYSTEM_AGB_Z, "value": "01057739"}],
+                "type": [{"coding": [{"display": "Huisartspraktijk"}]}],
+                "name": "Huisartsenpraktijk Wauters en Winkel",
+                "alias": ["HUISARTSENPRAKTIJK WINKEL EN WAUTERS"],
+                "address": [
+                    {
+                        "line": ["Regentenstraat 21"],
+                        "city": "RIJEN",
+                        "postalCode": "5121CM",
+                        "extension": [
+                            {
+                                "url": FHIR_STRUCTUREDEFINITION_GEOLOCATION,
+                                "extension": [
+                                    {"url": "latitude", "valueDecimal": 122164.746},
+                                    {"url": "longitude", "valueDecimal": 400181.265},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
 
-        assert field in normalized_organization
+        normalized_organization = OrganizationNormalizer().normalize(organization)
 
-        if field in nullable_fields:
-            # Nullable fields must at least be present, value may be None
-            continue
+        optional_fields = ["data_services", "aliases", "medmij_id"]
+        nullable_fields = ["address", "geo_lat", "geo_lng"]
+        for field in NormalizedOrganization.__annotations__:
+            if field in optional_fields:
+                # Optional fields may not be present
+                continue
 
-        value = normalized_organization[field]  # type: ignore[literal-required]
-        assert value is not None, f"Expected field '{field}' to have a value"
+            assert field in normalized_organization
 
+            if field in nullable_fields:
+                # Nullable fields must at least be present, value may be None
+                continue
 
-@pytest.mark.usefixtures("db_session")
-def test_normalize_with_duplicate_aliases_should_not_be_duplicate_in_search_blob() -> None:
-    organization = Organization.model_validate(
-        {
-            "resourceType": "Organization",
-            "id": "01057739",
-            "identifier": [{"system": FHIR_NAMINGSYSTEM_AGB_Z, "value": "01057739"}],
-            "type": [{"coding": [{"display": "Huisartspraktijk"}]}],
-            "name": "Huisartsenpraktijk Wauters en Winkel",
-            "alias": [
-                "Huisarts J.C. Wauters",
-                "Huisarts J.C. Wauters",
-                "HUISARTSENPRAKTIJK WAUTERS EN WINKEL",
-                "Huisartsenpraktijk Wauters en Winkel",
-            ],
-            "address": [
-                {
-                    "line": ["Regentenstraat 21"],
-                    "city": "RIJEN",
-                    "postalCode": "5121CM",
-                }
-            ],
-        }
-    )
+            value = normalized_organization[field]  # type: ignore[literal-required]
+            assert value is not None, f"Expected field '{field}' to have a value"
 
-    normalized_organization = OrganizationNormalizer().normalize(organization)
+    @pytest.mark.usefixtures("db_session")
+    def test_normalize_with_duplicate_aliases_should_not_be_duplicate_in_search_blob(self) -> None:
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "01057739",
+                "identifier": [{"system": FHIR_NAMINGSYSTEM_AGB_Z, "value": "01057739"}],
+                "type": [{"coding": [{"display": "Huisartspraktijk"}]}],
+                "name": "Huisartsenpraktijk Wauters en Winkel",
+                "alias": [
+                    "Huisarts J.C. Wauters",
+                    "Huisarts J.C. Wauters",
+                    "HUISARTSENPRAKTIJK WAUTERS EN WINKEL",
+                    "Huisartsenpraktijk Wauters en Winkel",
+                ],
+                "address": [
+                    {
+                        "line": ["Regentenstraat 21"],
+                        "city": "RIJEN",
+                        "postalCode": "5121CM",
+                    }
+                ],
+            }
+        )
 
-    assert normalized_organization["search_blob"].count("huisarts jc wauters") == 1
-    assert normalized_organization["search_blob"].lower().count("huisartsenpraktijk wauters en winkel") == 1
+        normalized_organization = OrganizationNormalizer().normalize(organization)
+
+        assert normalized_organization["search_blob"].count("huisarts jc wauters") == 1
+        assert normalized_organization["search_blob"].lower().count("huisartsenpraktijk wauters en winkel") == 1
 
 
 def _make_bundle(organizations: list[Organization], total: int | None = None) -> Bundle:
@@ -383,157 +360,251 @@ def _make_organization(
     return Organization.model_validate(org_dict)
 
 
-@pytest.mark.usefixtures("db_session")
-def test_bundle_normalizer_measures_progress(bundle_normalizer: BundleNormalizer) -> None:
-    alpha_organization = _make_organization("A", "Alpha", "UTRECHT", "3511AA")
-    beta_organization = _make_organization(None, "Beta", "AMSTERDAM", "1011 AB")  # no id -> enumerated key path
+class TestOrganizationNormalizationAdditional:
+    def test_aliases_remove_dots_in_initials_and_reflect_in_blob(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        extractors = dict(OrganizationNormalizer.EXTRACTORS)
+        extractors["geo_lat"] = lambda _organization: None
+        extractors["geo_lng"] = lambda _organization: None
+        monkeypatch.setattr(OrganizationNormalizer, "EXTRACTORS", extractors)
 
-    bundle = _make_bundle([alpha_organization, beta_organization])
+        monkeypatch.setattr(
+            OrganizationNormalizer,
+            "POST_PROCESSORS",
+            [
+                OrganizationNormalizer.POST_PROCESSORS[0],
+                OrganizationNormalizer.POST_PROCESSORS[1],
+                OrganizationNormalizer.POST_PROCESSORS[3],
+            ],
+        )
 
-    calls: list[tuple[int, int]] = []
-
-    def progress(processed_count: int, total: int) -> None:
-        calls.append((processed_count, total))
-
-    results = bundle_normalizer.normalize(bundle, progress_callback=progress)
-
-    # Two organizations processed (A and enumerated for bundle_b), progress called twice
-    assert len(results) == 2
-    assert calls and calls[-1][0] == 2 and calls[-1][1] >= 2
-
-
-@pytest.mark.usefixtures("db_session")
-def test_bundle_normalizer_returns_empty_when_bundle_has_no_entries(bundle_normalizer: BundleNormalizer) -> None:
-    bundle = Bundle(type="collection", entry=None)
-    result = bundle_normalizer.normalize(bundle)
-    assert len(result) == 0
-
-
-def test_extract_geo_lng_none_paths_without_injection(dummy_geo: DummyGeo) -> None:
-    organization_without_address = Organization.model_validate({"resourceType": "Organization", "id": "X"})
-    organization_with_empty_address = Organization.model_validate(
-        {"resourceType": "Organization", "id": "Y", "address": []}
-    )
-    assert extract_geo_lng(organization_without_address, dummy_geo) is None
-    assert extract_geo_lng(organization_with_empty_address, dummy_geo) is None
-
-
-def test_extract_geo_lat_none_paths_without_injection(dummy_geo: DummyGeo) -> None:
-    organization_without_address = Organization.model_validate({"resourceType": "Organization", "id": "X"})
-    organization_with_empty_address = Organization.model_validate(
-        {"resourceType": "Organization", "id": "Y", "address": []}
-    )
-    assert extract_geo_lat(organization_without_address, dummy_geo) is None
-    assert extract_geo_lat(organization_with_empty_address, dummy_geo) is None
-
-
-def test_extract_city_postal_address_with_non_list_address() -> None:
-    with pytest.raises(ValidationError):
-        Organization.model_validate({"resourceType": "Organization", "id": "X", "address": {}})
-
-
-def test_extract_care_type_with_none_display() -> None:
-    organization = Organization.model_validate(
-        {
+        resource = {
             "resourceType": "Organization",
-            "id": "X",
-            "type": [{"coding": [{"display": None}]}],
+            "id": "X1",
+            "name": "Huisarts C.B. Steendijk",
+            "alias": ["J.C. van Andel", "C.B. Steendijk"],
+            "address": [{"line": ["Street"], "city": "Town", "postalCode": "1000 AA"}],
+            "type": [{"coding": [{"display": "Huisartsen"}]}],
         }
-    )
-    assert extract_care_type(organization) == ""
 
+        fhir_organization = Organization.model_validate(resource)
+        normalized_organization = OrganizationNormalizer().normalize(fhir_organization)
 
-def test_first_address_prefers_physical_type() -> None:
-    organization = Organization.model_validate(
-        {
-            "resourceType": "Organization",
-            "id": "P",
-            "address": [
-                {"type": "Postal", "city": "Alpha", "line": ["Alpha 1"]},
-                {"type": "Physical", "city": "Bravo", "line": ["Bravo 2"]},
+        assert "c.b. steendijk" in normalized_organization["name"].lower()
+
+        search_blob = normalized_organization["search_blob"]
+        assert "jc van andel" in search_blob
+        assert "cb steendijk" in search_blob
+        assert " | jc van andel" in search_blob
+
+    def test_organization_normalizer_normalize_and_postprocess_without_injected_postprocessor(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        extractors = dict(OrganizationNormalizer.EXTRACTORS)
+        extractors["geo_lat"] = lambda _organization: None
+        extractors["geo_lng"] = lambda _organization: None
+        monkeypatch.setattr(OrganizationNormalizer, "EXTRACTORS", extractors)
+
+        monkeypatch.setattr(
+            OrganizationNormalizer,
+            "POST_PROCESSORS",
+            [
+                DeduplicateAliasesPostProcessor,
+                CreateSearchBlobFieldPostProcessor,
+                RemoveEphemeralFields,
+            ],
+        )
+
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "abc",
+                "type": [{"coding": [{"display": "Type A"}]}],
+                "name": "Clinic",
+                "alias": ["Alias", "alias", "Clinic"],
+                "address": [{"line": ["Road 1"], "city": "Town", "postalCode": "1234 AB"}],
+            }
+        )
+
+        normalizer = OrganizationNormalizer()
+        normalized = normalizer.normalize(organization)
+
+        assert normalized["id"] == "abc"
+        assert normalized["name"] == "Clinic"
+        assert normalized["care_type"] == "Type A"
+        assert normalized["city"] == "town"
+        assert normalized["postal_code"] == "1234AB"
+        assert normalized["address"] == "Road 1"
+        assert normalized["search_blob"] == "Type A Clinic town | alias | 1234AB | Road 1"
+        assert "aliases" not in normalized
+
+    @pytest.mark.usefixtures("db_session")
+    def test_bundle_normalizer_measures_progress(self, mocker: MockerFixture) -> None:
+        alpha_organization = _make_organization("A", "Alpha", "UTRECHT", "3511AA")
+        beta_organization = _make_organization(None, "Beta", "AMSTERDAM", "1011 AB")  # no id -> enumerated key path
+
+        bundle = _make_bundle([alpha_organization, beta_organization])
+
+        progres_reporter_mock = mocker.Mock(spec=ProgressReporter)
+
+        bundle_normalizer = BundleNormalizer(
+            organization_normalizer=OrganizationNormalizer(),
+            progress_reporter=progres_reporter_mock,
+        )
+        results = bundle_normalizer.normalize(bundle)
+
+        # Two organizations processed (A and enumerated for bundle_b), progress called twice
+        assert len(results) == 2
+        assert progres_reporter_mock.report.call_count == 2
+        assert progres_reporter_mock.report.call_args_list == [mocker.call(1, 2), mocker.call(2, 2)]
+
+    @pytest.mark.usefixtures("db_session")
+    def test_bundle_normalizer_returns_empty_when_bundle_has_no_entries(self, mocker: MockerFixture) -> None:
+        bundle = Bundle(type="collection", entry=None)
+        bundle_normalizer = BundleNormalizer(
+            organization_normalizer=OrganizationNormalizer(),
+            progress_reporter=mocker.Mock(spec=ProgressReporter),
+        )
+        result = bundle_normalizer.normalize(bundle)
+        assert len(result) == 0
+
+    def test_extract_geo_lng_none_paths_without_injection(self, mocker: MockerFixture) -> None:
+        organization_without_address = Organization.model_validate({"resourceType": "Organization", "id": "X"})
+        organization_with_empty_address = Organization.model_validate(
+            {"resourceType": "Organization", "id": "Y", "address": []}
+        )
+
+        mock_geo_service = mocker.Mock(spec=GeoCoordinateService)
+
+        assert extract_geo_lng(organization_without_address, mock_geo_service) is None
+        assert extract_geo_lng(organization_with_empty_address, mock_geo_service) is None
+
+        mock_geo_service.convert_dutch_grid_to_wgs84.assert_not_called()
+
+    def test_extract_geo_lat_none_paths_without_injection(self, mocker: MockerFixture) -> None:
+        organization_without_address = Organization.model_validate({"resourceType": "Organization", "id": "X"})
+        organization_with_empty_address = Organization.model_validate(
+            {"resourceType": "Organization", "id": "Y", "address": []}
+        )
+
+        mock_geo_service = mocker.Mock(spec=GeoCoordinateService)
+
+        assert extract_geo_lat(organization_without_address, mock_geo_service) is None
+        assert extract_geo_lat(organization_with_empty_address, mock_geo_service) is None
+
+        mock_geo_service.convert_dutch_grid_to_wgs84.assert_not_called()
+
+    def test_extract_city_postal_address_with_non_list_address(self) -> None:
+        with pytest.raises(ValidationError):
+            Organization.model_validate({"resourceType": "Organization", "id": "X", "address": {}})
+
+    def test_extract_care_type_with_none_display(self) -> None:
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "X",
+                "type": [{"coding": [{"display": None}]}],
+            }
+        )
+        assert extract_care_type(organization) == ""
+
+    def test_first_address_prefers_physical_type(self) -> None:
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "P",
+                "address": [
+                    {"type": "Postal", "city": "Alpha", "line": ["Alpha 1"]},
+                    {"type": "Physical", "city": "Bravo", "line": ["Bravo 2"]},
+                ],
+            }
+        )
+
+        address = find_physical_address(organization)
+
+        assert address is not None
+        assert address["city"] == "Bravo"
+
+    def test_first_address_fallback_to_first_when_physical_missing(self) -> None:
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "F",
+                "address": [
+                    {"type": "Postal", "city": "Alpha", "line": ["Alpha 1"]},
+                    {"type": "Practice", "city": "Bravo", "line": ["Bravo 2"]},
+                ],
+            }
+        )
+
+        address = find_physical_address(organization)
+
+        assert address is not None
+        assert address["city"] == "Alpha"
+
+    @pytest.mark.usefixtures("db_session")
+    def test_fhir_bundle_progress_callback_is_called(
+        self,
+        mocker: MockerFixture,
+    ) -> None:
+        raw_bundle: dict[str, Any] = {  # type: ignore[explicit-any]
+            "resourceType": "Bundle",
+            "type": "collection",
+            "entry": [
+                {"resource": {"resourceType": "Organization", "id": "X1", "name": "One"}},
+                {"resource": {"resourceType": "Organization", "id": "X2", "name": "Two"}},
             ],
         }
-    )
 
-    address = find_physical_address(organization)
+        bundle = Bundle.model_validate(raw_bundle)
 
-    assert address is not None
-    assert address["city"] == "Bravo"
+        progress_reporter_mock = mocker.Mock(spec=ProgressReporter)
+        bundle_normalizer = BundleNormalizer(
+            organization_normalizer=OrganizationNormalizer(),
+            progress_reporter=progress_reporter_mock,
+        )
 
+        normalized_bundle = bundle_normalizer.normalize(bundle)
+        assert len(normalized_bundle) == 2
 
-def test_first_address_fallback_to_first_when_physical_missing() -> None:
-    organization = Organization.model_validate(
-        {
-            "resourceType": "Organization",
-            "id": "F",
-            "address": [
-                {"type": "Postal", "city": "Alpha", "line": ["Alpha 1"]},
-                {"type": "Practice", "city": "Bravo", "line": ["Bravo 2"]},
-            ],
-        }
-    )
+        assert progress_reporter_mock.report.call_count == 2
+        progress_reporter_mock.report.assert_has_calls(
+            [
+                mocker.call(1, 2),
+                mocker.call(2, 2),
+            ]
+        )
 
-    address = find_physical_address(organization)
+    @pytest.mark.usefixtures("db_session")
+    def test_organization_normalizer_accepts_fhir_model_input(self) -> None:
+        organization = Organization.model_validate(
+            {
+                "resourceType": "Organization",
+                "id": "15196",
+                "identifier": [{"system": FHIR_NAMINGSYSTEM_AGB_Z, "value": "01057739"}],
+                "type": [{"coding": [{"display": "Huisartspraktijk (zelfstandig of groepspraktijk)"}]}],
+                "name": "Huisartsenpraktijk Wauters en Winkel",
+                "alias": ["HUISARTSENPRAKTIJK WINKEL EN WAUTERS"],
+                "address": [{"line": ["Regentenstraat 21"], "city": "RIJEN", "postalCode": "5121CM"}],
+            }
+        )
 
-    assert address is not None
-    assert address["city"] == "Alpha"
+        normalized_organization = OrganizationNormalizer().normalize(organization)
+        assert normalized_organization["id"] == "agb:01057739"
+        assert normalized_organization["care_type"] == "Huisartspraktijk"
+        assert "rijen" in normalized_organization["city"]
 
-
-@pytest.mark.usefixtures("db_session")
-def test_fhir_bundle_progress_callback_is_called(mocker: MockerFixture, bundle_normalizer: BundleNormalizer) -> None:
-    raw_bundle: dict[str, Any] = {  # type: ignore[explicit-any]
-        "resourceType": "Bundle",
-        "type": "collection",
-        "entry": [
-            {"resource": {"resourceType": "Organization", "id": "X1", "name": "One"}},
-            {"resource": {"resourceType": "Organization", "id": "X2", "name": "Two"}},
-        ],
-    }
-
-    bundle = Bundle.model_validate(raw_bundle)
-
-    progress = mocker.Mock()
-
-    normalized_bundle = bundle_normalizer.normalize(bundle, progress_callback=progress)
-    assert len(normalized_bundle) == 2
-
-    assert progress.call_count == 2
-
-    progress.assert_has_calls(
-        [
-            mocker.call(1, 2),
-            mocker.call(2, 2),
+    def test_bundle_total_is_logged(self, mocker: MockerFixture) -> None:
+        organizations = [
+            _make_organization("a", "Clinic A", "AMSTERDAM", "1111AA"),
+            _make_organization("b", "Clinic B", "UTRECHT", "2222BB"),
         ]
-    )
-
-
-@pytest.mark.usefixtures("db_session")
-def test_organization_normalizer_accepts_fhir_model_input() -> None:
-    organization = Organization.model_validate(
-        {
-            "resourceType": "Organization",
-            "id": "15196",
-            "identifier": [{"system": FHIR_NAMINGSYSTEM_AGB_Z, "value": "01057739"}],
-            "type": [{"coding": [{"display": "Huisartspraktijk (zelfstandig of groepspraktijk)"}]}],
-            "name": "Huisartsenpraktijk Wauters en Winkel",
-            "alias": ["HUISARTSENPRAKTIJK WINKEL EN WAUTERS"],
-            "address": [{"line": ["Regentenstraat 21"], "city": "RIJEN", "postalCode": "5121CM"}],
-        }
-    )
-
-    normalized_organization = OrganizationNormalizer().normalize(organization)
-    assert normalized_organization["id"] == "agb:01057739"
-    assert normalized_organization["care_type"] == "Huisartspraktijk"
-    assert "rijen" in normalized_organization["city"]
-
-
-def test_bundle_total_is_logged(mocker: MockerFixture, bundle_normalizer: BundleNormalizer) -> None:
-    organizations = [
-        _make_organization("a", "Clinic A", "AMSTERDAM", "1111AA"),
-        _make_organization("b", "Clinic B", "UTRECHT", "2222BB"),
-    ]
-    bundle_total = 100
-    bundle_with_total = _make_bundle(organizations, total=bundle_total)
-    logger_patch = mocker.patch("app.normalization.bundle.logger")
-    bundle_normalizer.normalize(bundle_with_total)
-    logger_patch.info.assert_any_call("Normalizing a bundle with %d resources...", bundle_total)
+        bundle_total = 100
+        bundle_with_total = _make_bundle(organizations, total=bundle_total)
+        logger_patch = mocker.patch("app.normalization.bundle.logger")
+        bundle_normalizer = BundleNormalizer(
+            organization_normalizer=OrganizationNormalizer(),
+            progress_reporter=mocker.Mock(spec=ProgressReporter),
+        )
+        bundle_normalizer.normalize(bundle_with_total)
+        logger_patch.info.assert_any_call("Normalizing a bundle with %d resources...", bundle_total)

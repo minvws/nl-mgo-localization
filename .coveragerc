@@ -1,6 +1,8 @@
 [run]
 relative_files = True
-source = app/
+source = .
 branch = True
 omit =
-    app/cron/__main__.py
+    */tests/*
+    tests/*
+    app/cli/__main__.py

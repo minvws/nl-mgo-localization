@@ -1,33 +1,58 @@
 import logging
-from collections.abc import Iterator
 from os import fsync, makedirs, path, replace, unlink
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import List, Protocol, TypeAlias, cast
+from typing import Protocol, cast
 
 import inject
 import orjson
 
-from app.db.models import Endpoint
-from app.db.repositories import DbEndpointRepository, EndpointRepository
-from app.normalization.models import NormalizedOrganization
+from app.db.repositories import EndpointRepository
+from app.search_indexation.models import EncryptedEndpoints, NormalizedOrganizations, RawEndpoints
 from app.search_indexation.writer import AtomicFileWriter
 
 logger = logging.getLogger(__name__)
 
 
-EncryptedEndpoints: TypeAlias = dict[int, str]
+class NormalizedOrganizationsRepository(Protocol):
+    """The base interface for a repository that persists normalized organizations used as search index."""
+
+    def save(self, normalized_organizations: NormalizedOrganizations) -> None: ...
 
 
-class SearchIndexStreamRepository(Protocol):
-    def save(self, normalized_organizations: Iterator[NormalizedOrganization]) -> None: ...
+class MockNormalizedOrganizationsRepository(NormalizedOrganizationsRepository, Protocol):
+    """Persists normalized organizations used as search index for mocking."""
+
+    pass
+
+
+class ZorgABNormalizedOrganizationsRepository(NormalizedOrganizationsRepository, Protocol):
+    """Persists normalized organizations used as search index for ZorgAB."""
+
+    pass
 
 
 class EncryptedEndpointsRepository(Protocol):
+    """The base interface for a repository that persists encrypted endpoints used for addressing the organizations."""
+
     def save(self, endpoints: EncryptedEndpoints) -> None: ...
 
 
-class EncryptedEndpointsFileRepository(EncryptedEndpointsRepository):
+class MockEncryptedEndpointsRepository(EncryptedEndpointsRepository, Protocol):
+    """Persists encrypted endpoints used for addressing mock organizations."""
+
+    pass
+
+
+class ZorgABEncryptedEndpointsRepository(EncryptedEndpointsRepository, Protocol):
+    """Persists encrypted endpoints used for addressing ZorgAB organizations."""
+
+    pass
+
+
+class EncryptedEndpointsFilesystemRepository(EncryptedEndpointsRepository):
+    """Persists encrypted endpoints used for addressing the organizations on the filesystem."""
+
     @inject.autoparams("output_path", "temp_path", "file_writer")
     def __init__(self, output_path: Path, temp_path: Path, file_writer: AtomicFileWriter) -> None:
         self.__output_path = output_path
@@ -59,12 +84,19 @@ class EncryptedEndpointsFileRepository(EncryptedEndpointsRepository):
             raise
 
 
-class MockOrganizationRepository:
-    def __init__(self, mock_organizations_path: Path, mock_addressing_path: Path) -> None:
-        self.__mock_organizations_path = mock_organizations_path
-        self.__mock_addressing_path = mock_addressing_path
+class MockNormalizedOrganizationReadRepository(Protocol):
+    """Provides normalized mock organizations read from a source."""
 
-    def read_mock_organizations(self) -> list[NormalizedOrganization]:
+    def get_mock_organizations(self) -> NormalizedOrganizations: ...
+
+
+class MockNormalizedOrganizationFilesystemReadRepository(MockNormalizedOrganizationReadRepository):
+    """Reads normalized mock organizations from a file on the filesystem."""
+
+    def __init__(self, mock_organizations_path: Path) -> None:
+        self.__mock_organizations_path = mock_organizations_path
+
+    def get_mock_organizations(self) -> NormalizedOrganizations:
         if not self.__mock_organizations_path.exists() or not self.__mock_organizations_path.is_file():
             raise FileNotFoundError(f"Mock organizations file not found: {self.__mock_organizations_path}")
 
@@ -73,13 +105,34 @@ class MockOrganizationRepository:
         if not isinstance(payload, list):
             raise ValueError(f"Expected mock organizations JSON array in {self.__mock_organizations_path}")
 
+        # validate if payload is a list of dicts matching the structure of NormalizedOrganization
         for idx, org in enumerate(payload):
-            if not isinstance(org, dict) or "id" not in org:
+            if not isinstance(org, dict):
+                raise ValueError("Expected mock organizations to be a list of dicts")
+
+            if "id" not in org:
                 raise ValueError(f"Invalid mock organization at index {idx}: missing 'id' field")
 
-        return cast(list[NormalizedOrganization], payload)
+        return cast(NormalizedOrganizations, payload)
 
-    def get_unique_mock_endpoints(self) -> dict[int, str]:
+
+class RawEndpointsRepository(Protocol):
+    """The base interface for a repository that provides raw (unencrypted) endpoints keyed by endpoint id."""
+
+    def find_all(self) -> RawEndpoints: ...
+
+
+class MockRawEndpointsRepository(RawEndpointsRepository):
+    """
+    Provides mock endpoints read from a file on the filesystem.
+    Resolves base URL placeholders in endpoints before returning them.
+    """
+
+    def __init__(self, mock_addressing_path: Path, dva_mock_url: str) -> None:
+        self.__mock_addressing_path = mock_addressing_path
+        self.__dva_mock_url = dva_mock_url
+
+    def find_all(self) -> RawEndpoints:
         if not self.__mock_addressing_path.exists() or not self.__mock_addressing_path.is_file():
             raise FileNotFoundError(f"Mock addressing file not found: {self.__mock_addressing_path}")
 
@@ -88,74 +141,44 @@ class MockOrganizationRepository:
         if not isinstance(payload, dict):
             raise ValueError(f"Expected mock addressing JSON object in {self.__mock_addressing_path}")
 
-        endpoints: dict[int, str] = {}
+        endpoints: RawEndpoints = {}
 
         for raw_id, raw_url in payload.items():
-            endpoint_id = int(raw_id)
-
-            if endpoint_id in endpoints:
-                raise RuntimeError(
-                    f"Duplicate endpoint id in mock addressing file {self.__mock_addressing_path}: {endpoint_id}"
-                )
+            endpoint_id = str(raw_id)
 
             if not isinstance(raw_url, str) or not raw_url:
                 raise RuntimeError(f"Invalid mock endpoint URL for id {raw_id} in {self.__mock_addressing_path}")
 
-            endpoints[endpoint_id] = raw_url
+            endpoints[endpoint_id] = raw_url.replace("{{DVA_MOCK_URL}}", self.__dva_mock_url)
 
         return endpoints
 
 
-class MockEndpointsRepository(EndpointRepository):
+class ZorgABRawEndpointsRepository(RawEndpointsRepository):
     """
-    Repository that decorates another EndpointRepository
-    appending mock endpoints to the output of the decorated repository.
+    Repository that fetches endpoints from the database and returns them as raw (unencrypted) endpoint URLs.
     """
 
-    @inject.autoparams("endpoint_repository", "mock_organization_repository")
-    def __init__(
-        self,
-        dva_mock_url: str,
-        endpoint_repository: DbEndpointRepository,
-        mock_organization_repository: MockOrganizationRepository,
-    ) -> None:
-        self.endpoint_repository = endpoint_repository
-        self.mock_organization_repository = mock_organization_repository
-        self.__dva_mock_url = dva_mock_url
+    @inject.autoparams("endpoint_repository")
+    def __init__(self, endpoint_repository: EndpointRepository) -> None:
+        self.__endpoint_repository = endpoint_repository
 
-    def find_all(self) -> List[Endpoint]:
-        logger.debug("Fetching endpoints from database and mock organizations")
-        database_endpoints = self.endpoint_repository.find_all()
-        raw_mock_endpoints = self.mock_organization_repository.get_unique_mock_endpoints()
-        mock_endpoints = self.__replace_mock_placeholders(raw_mock_endpoints)
+    def find_all(self) -> RawEndpoints:
+        mapping: RawEndpoints = {}
+        for endpoint in self.__endpoint_repository.find_all():
+            mapping[str(endpoint.id)] = endpoint.url
 
-        combined_endpoints = database_endpoints + [
-            Endpoint(id=endpoint_id, url=url) for endpoint_id, url in mock_endpoints.items()
-        ]
-
-        logger.info(
-            "Fetched %d endpoints from database and %d mock endpoints, total %d endpoints",
-            len(database_endpoints),
-            len(mock_endpoints),
-            len(combined_endpoints),
-        )
-
-        return combined_endpoints
-
-    def __replace_mock_placeholders(self, endpoints: dict[int, str]) -> dict[int, str]:
-        for endpoint_id, url in endpoints.items():
-            if "{{DVA_MOCK_URL}}" in url:
-                endpoints[endpoint_id] = url.replace("{{DVA_MOCK_URL}}", self.__dva_mock_url)
-
-        return endpoints
+        return mapping
 
 
-class FilesystemSearchIndexStreamRepository(SearchIndexStreamRepository):
+class NormalizedOrganizationsFilesystemRepository(NormalizedOrganizationsRepository):
+    """Persists normalized organizations used as search index on the filesystem."""
+
     def __init__(self, output_path: Path, temp_path: Path) -> None:
         self.__output_path = output_path
         self.__temp_path = temp_path
 
-    def save(self, normalized_organizations: Iterator[NormalizedOrganization]) -> None:
+    def save(self, normalized_organizations: NormalizedOrganizations) -> None:
         count = 0
         tmp_file_path: str | None = None
 
@@ -200,38 +223,3 @@ class FilesystemSearchIndexStreamRepository(SearchIndexStreamRepository):
                     logger.debug("Failed to clean up temp file %s", tmp_file_path)
 
                 tmp_file_path = None
-
-
-class MockOrganizationMergerDecorator(SearchIndexStreamRepository):
-    @inject.autoparams("mock_organizations_repository")
-    def __init__(
-        self,
-        decorated: SearchIndexStreamRepository,
-        mock_organizations_repository: MockOrganizationRepository,
-    ) -> None:
-        self.__decorated = decorated
-        self.__mock_organizations_repository = mock_organizations_repository
-
-    def save(self, normalized_organizations: Iterator[NormalizedOrganization]) -> None:
-        self.__decorated.save(
-            self.__get_unique_normalized_and_mocked_organizations(normalized_organizations),
-        )
-
-    def __get_unique_normalized_and_mocked_organizations(
-        self, normalized_organizations: Iterator[NormalizedOrganization]
-    ) -> Iterator[NormalizedOrganization]:
-        seen_ids: set[str | None] = set()
-
-        for normalized_organization in normalized_organizations:
-            seen_ids.add(normalized_organization["id"])
-
-            yield normalized_organization
-
-        for mock_organization in self.__mock_organizations_repository.read_mock_organizations():
-            if mock_organization.get("id") in seen_ids:
-                raise RuntimeError(
-                    "Duplicate organization id between normalized organizations and mock organizations: %s"
-                    % mock_organization.get("id"),
-                )
-
-            yield mock_organization

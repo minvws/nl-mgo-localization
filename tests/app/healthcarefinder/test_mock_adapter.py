@@ -1,11 +1,10 @@
 import json
-from logging import Logger
 
 import faker
 from pytest_mock import MockerFixture
 
 from app.healthcarefinder.mock.adapter import MockHealthcareFinderAdapter
-from app.healthcarefinder.models import SearchRequest, SearchResponse
+from app.healthcarefinder.models import SearchRequest
 from app.healthcarefinder.zorgab_mock.zorgab_mock import ZorgABMockHydrationAdapter
 
 
@@ -18,20 +17,27 @@ def test_enveloped_mock_url_is_returned_from_mock_adapter(mocker: MockerFixture)
 
     adapter = MockHealthcareFinderAdapter(
         endpoint_jwe_wrapper=endpoint_jwe_wrapper,
-        logger=mocker.Mock(Logger),
         config=config,
     )
-    searchresponse: SearchResponse = adapter.search_organizations(search=SearchRequest(name="test", city="test"))
+    searchresponse = adapter.search_organizations(search=SearchRequest(name="test", city="test"))
+    assert searchresponse is not None
+    assert searchresponse.organizations is not None
 
     for organization in searchresponse.organizations:
         assert organization.data_services is not None
-        for data_service in organization.data_services:
-            assert data_service.auth_endpoint.startswith("wrapped:")
-            assert data_service.token_endpoint.startswith("wrapped:")
-            for role in data_service.roles:
-                assert role.resource_endpoint.startswith("wrapped:")
 
-    assert endpoint_jwe_wrapper.wrap.called
+        assert all(
+            data_service.auth_endpoint.startswith("wrapped:") and data_service.token_endpoint.startswith("wrapped:")
+            for data_service in organization.data_services
+        )
+
+        assert all(data_service.roles is not None for data_service in organization.data_services)
+
+        assert all(
+            role.resource_endpoint.startswith("wrapped:")
+            for data_service in organization.data_services
+            for role in data_service.roles
+        )
 
 
 def test_hydration_adapter_uses_mock_response_json_file_to_hydrate_response_model(
@@ -48,9 +54,7 @@ def test_hydration_adapter_uses_mock_response_json_file_to_hydrate_response_mode
         return_value=json,
     )
 
-    adapter = ZorgABMockHydrationAdapter(
-        logger=mocker.Mock(Logger),
-    )
+    adapter = ZorgABMockHydrationAdapter()
     response = adapter.search_organizations(search=SearchRequest(name="test", city="test"))
 
     assert response is not None
@@ -63,9 +67,7 @@ def test_hydration_adapter_uses_mock_response_json_file_to_hydrate_response_mode
 def test_hydration_adapter_address_is_none_when_address_is_none_in_mock_response(
     mocker: MockerFixture,
 ) -> None:
-    adapter = ZorgABMockHydrationAdapter(
-        logger=mocker.Mock(Logger),
-    )
+    adapter = ZorgABMockHydrationAdapter()
 
     mocker.patch(
         "app.healthcarefinder.zorgab_mock.zorgab_mock.ZorgABMockHydrationAdapter._get_json_mock_response",
@@ -83,9 +85,7 @@ def test_hydration_adapter_address_is_none_when_address_is_none_in_mock_response
 def test_hydration_adapter_hydrates_address(
     mocker: MockerFixture,
 ) -> None:
-    adapter = ZorgABMockHydrationAdapter(
-        logger=mocker.Mock(Logger),
-    )
+    adapter = ZorgABMockHydrationAdapter()
 
     test_json_data = json.loads(TEST_JSON)
     test_json_address_data = json.loads(TEST_JSON_ADDRESS)
@@ -112,17 +112,13 @@ def test_hydration_adapter_returns_none_when_mock_has_no_organizations(mocker: M
         return_value="[]",
     )
 
-    adapter = ZorgABMockHydrationAdapter(
-        logger=mocker.Mock(Logger),
-    )
+    adapter = ZorgABMockHydrationAdapter()
 
     assert adapter.search_organizations(search=SearchRequest(name="test", city="test")) is None
 
 
 def test_hydration_adapter_can_read_default_mock_file(mocker: MockerFixture) -> None:
-    adapter = ZorgABMockHydrationAdapter(
-        logger=mocker.Mock(Logger),
-    )
+    adapter = ZorgABMockHydrationAdapter()
 
     response = adapter.search_organizations(search=SearchRequest(name="test", city="test"))
 

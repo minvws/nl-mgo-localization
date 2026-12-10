@@ -8,7 +8,7 @@ from pytest import mark
 from app.db.models import DataService, Endpoint, IdentifyingFeature, Organisation
 from app.db.repositories import (
     DataServiceRepository,
-    DbEndpointRepository,
+    EndpointRepository,
     IdentifyingFeatureRepository,
     OrganisationRepository,
     SystemRoleRepository,
@@ -80,7 +80,7 @@ def create_data_service(
 
 
 def create_endpoint(
-    repository: DbEndpointRepository,
+    repository: EndpointRepository,
     faker: Faker,
     url: str | None = None,
 ) -> tuple[str, Endpoint]:
@@ -304,7 +304,7 @@ class TestDataServiceRepository:
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         organisation = create_organisation(organisation_repository, faker)[3]
@@ -330,7 +330,7 @@ class TestDataServiceRepository:
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         organisation = create_organisation(organisation_repository, faker)[3]
@@ -351,7 +351,7 @@ class TestDataServiceRepository:
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         organisation = create_organisation(organisation_repository, faker)[3]
@@ -366,7 +366,7 @@ class TestDataServiceRepository:
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         organisation = create_organisation(organisation_repository, faker)[3]
@@ -383,7 +383,7 @@ class TestDataServiceRepository:
         self,
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         target_organisation = create_organisation(organisation_repository, faker)[3]
@@ -416,7 +416,7 @@ class TestSystemRoleRepository:
         organisation_repository: OrganisationRepository,
         data_service_repository: DataServiceRepository,
         system_role_repository: SystemRoleRepository,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         organisation = create_organisation(organisation_repository, faker)[3]
@@ -496,7 +496,7 @@ class TestIdentifyingFeatureRepository:
 class TestDbEndpointRepository:
     def test_create_stores_endpoint(
         self,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         url, result = create_endpoint(endpoint_repository, faker)
@@ -506,7 +506,7 @@ class TestDbEndpointRepository:
 
     def test_find_one_by_url_returns_matching_endpoint(
         self,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         url, endpoint = create_endpoint(endpoint_repository, faker)
@@ -518,7 +518,7 @@ class TestDbEndpointRepository:
 
     def test_find_one_by_url_returns_none_if_no_matching_url(
         self,
-        endpoint_repository: DbEndpointRepository,
+        endpoint_repository: EndpointRepository,
         faker: Faker,
     ) -> None:
         create_endpoint(endpoint_repository, faker, "foo")
@@ -527,7 +527,7 @@ class TestDbEndpointRepository:
 
         assert result is None
 
-    def test_find_all_returns_all_endpoints(self, endpoint_repository: DbEndpointRepository, faker: Faker) -> None:
+    def test_find_all_returns_all_endpoints(self, endpoint_repository: EndpointRepository, faker: Faker) -> None:
         create_endpoint(endpoint_repository, faker)
         create_endpoint(endpoint_repository, faker)
         create_endpoint(endpoint_repository, faker)

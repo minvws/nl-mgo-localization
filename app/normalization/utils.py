@@ -78,9 +78,7 @@ def find_physical_address(fhir_organization: FhirOrganization) -> dict[str, Any]
 
         address_type = address.type
         normalized_type = None
-        if isinstance(address_type, str):
-            normalized_type = address_type.lower()
-        elif address_type is not None:
+        if address_type is not None:
             normalized_type = str(address_type).lower()
 
         if normalized_type == "physical":

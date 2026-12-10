@@ -1,4 +1,4 @@
-from logging import Logger
+import logging
 from typing import Any
 
 import inject
@@ -23,16 +23,17 @@ from app.healthcarefinder.models import (
     SearchResponse,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class MockHealthcareFinderAdapter(HealthcareFinderAdapter):
-    @inject.autoparams()
-    def __init__(self, endpoint_jwe_wrapper: EndpointJWEWrapper, logger: Logger, config: Config):
+    @inject.autoparams("endpoint_jwe_wrapper", "config")
+    def __init__(self, endpoint_jwe_wrapper: EndpointJWEWrapper, config: Config):
         self.__endpoint_jwe_wrapper = endpoint_jwe_wrapper
-        self.__logger = logger
         self.__config = config
 
     def search_organizations(self, search: SearchRequest) -> SearchResponse | None:
-        self.__logger.info("LOAD search using mock with %s", search.model_dump_json())
+        logger.info("LOAD search using mock with %s", search.model_dump_json())
         return SearchResponse(organizations=self.__build_organizations_list())
 
     def __build_organizations_list(self) -> list[Organization]:
@@ -60,7 +61,7 @@ class MockHealthcareFinderAdapter(HealthcareFinderAdapter):
         return organizations
 
     def search_organizations_raw_fhir(self, search: SearchRequest) -> Bundle | None:
-        self.__logger.info("Raw FHIR search is not supported by MockHealthcareFinderAdapter")
+        logger.info("Raw FHIR search is not supported by MockHealthcareFinderAdapter")
         return None
 
     def __get_interoplab_organization(self) -> Organization:

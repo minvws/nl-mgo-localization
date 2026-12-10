@@ -6,7 +6,7 @@ from .models import SearchRequest, SearchResponse
 
 
 class HealthcareFinder:
-    @inject.autoparams()
+    @inject.autoparams("adapter", "mock_adapter")
     def __init__(
         self,
         adapter: HealthcareFinderAdapter,

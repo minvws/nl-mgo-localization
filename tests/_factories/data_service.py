@@ -3,7 +3,7 @@ from typing import Any
 from faker import Faker
 
 from app.db.models import DataService
-from app.db.repositories import DataServiceRepository, DbEndpointRepository
+from app.db.repositories import DataServiceRepository, EndpointRepository
 
 from .endpoint import make_endpoint
 from .organisation import make_organisation
@@ -36,7 +36,7 @@ def make_dataservice(data: dict[str, Any] | None = None) -> DataService:  # type
 
 def create_dataservice(  # type: ignore[explicit-any]
     dataservice_repository: DataServiceRepository,
-    endpoint_repository: DbEndpointRepository,
+    endpoint_repository: EndpointRepository,
     data: dict[str, Any] | None = None,
 ) -> DataService:
     data = data or {}

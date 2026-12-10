@@ -6,15 +6,15 @@ import orjson
 import pytest
 from pytest_mock import MockerFixture
 
-from app.db.models import Endpoint
+from app.db.repositories import EndpointRepository
 from app.normalization.models import NormalizedOrganization
+from app.search_indexation.models import EncryptedEndpoints
 from app.search_indexation.repositories import (
-    EncryptedEndpointsFileRepository,
-    FilesystemSearchIndexStreamRepository,
-    MockEndpointsRepository,
-    MockOrganizationMergerDecorator,
-    MockOrganizationRepository,
-    SearchIndexStreamRepository,
+    EncryptedEndpointsFilesystemRepository,
+    MockNormalizedOrganizationFilesystemReadRepository,
+    MockRawEndpointsRepository,
+    NormalizedOrganizationsFilesystemRepository,
+    ZorgABRawEndpointsRepository,
 )
 from app.search_indexation.writer import AtomicFileWriter
 
@@ -27,7 +27,7 @@ class FailingIterator(Iterator[NormalizedOrganization]):
         raise RuntimeError("stream error")
 
 
-class TestFilesystemSearchIndexStreamRepository:
+class TestNormalizedOrganizationsFilesystemRepository:
     def test_save_writes_json_array_to_output_path(
         self,
         tmp_path: Path,
@@ -39,7 +39,7 @@ class TestFilesystemSearchIndexStreamRepository:
             {"id": "2", "name": "Org 2"},
         ]
 
-        repo = FilesystemSearchIndexStreamRepository(output_path=output_file, temp_path=temp_dir)
+        repo = NormalizedOrganizationsFilesystemRepository(output_path=output_file, temp_path=temp_dir)
         repo.save(iter(entries))
 
         assert output_file.exists()
@@ -55,7 +55,7 @@ class TestFilesystemSearchIndexStreamRepository:
         output_file.write_bytes(b"old content")
         entries: list[NormalizedOrganization] = [{"id": "1", "name": "New"}]
 
-        repo = FilesystemSearchIndexStreamRepository(output_path=output_file, temp_path=temp_dir)
+        repo = NormalizedOrganizationsFilesystemRepository(output_path=output_file, temp_path=temp_dir)
         repo.save(iter(entries))
 
         result = orjson.loads(output_file.read_bytes())
@@ -68,7 +68,7 @@ class TestFilesystemSearchIndexStreamRepository:
         temp_dir = tmp_path / "tmp"
         output_file = tmp_path / "index.json"
 
-        repo = FilesystemSearchIndexStreamRepository(output_path=output_file, temp_path=temp_dir)
+        repo = NormalizedOrganizationsFilesystemRepository(output_path=output_file, temp_path=temp_dir)
         repo.save(iter([]))
 
         result = orjson.loads(output_file.read_bytes())
@@ -81,7 +81,7 @@ class TestFilesystemSearchIndexStreamRepository:
         temp_dir = tmp_path / "tmp"
         output_file = tmp_path / "index.json"
 
-        repo = FilesystemSearchIndexStreamRepository(output_path=output_file, temp_path=temp_dir)
+        repo = NormalizedOrganizationsFilesystemRepository(output_path=output_file, temp_path=temp_dir)
 
         with pytest.raises(RuntimeError, match="stream error"):
             repo.save(FailingIterator())
@@ -93,7 +93,7 @@ class TestFilesystemSearchIndexStreamRepository:
         temp_dir = tmp_path / "tmp"
         output_file = tmp_path / "index.json"
 
-        repo = FilesystemSearchIndexStreamRepository(output_path=output_file, temp_path=temp_dir)
+        repo = NormalizedOrganizationsFilesystemRepository(output_path=output_file, temp_path=temp_dir)
 
         with pytest.raises(RuntimeError):
             repo.save(FailingIterator())
@@ -102,55 +102,7 @@ class TestFilesystemSearchIndexStreamRepository:
         assert leftover == []
 
 
-class TestMockOrganizationMergerDecorator:
-    def test_save_appends_mock_orgs_not_in_main_stream(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
-        inner = mocker.Mock(spec=SearchIndexStreamRepository)
-        consumed: list[NormalizedOrganization] = []
-        inner.save.side_effect = lambda orgs: consumed.extend(orgs)
-
-        mock_org_repo = mocker.Mock(spec=MockOrganizationRepository)
-        mock_org_repo.read_mock_organizations.return_value = [
-            {"id": "mock-1", "name": "Mock Org"},
-        ]
-
-        repo = MockOrganizationMergerDecorator(
-            decorated=inner,
-            mock_organizations_repository=mock_org_repo,
-        )
-        repo.save(iter([{"id": "real-1", "name": "Real Org"}]))
-
-        assert consumed == [
-            {"id": "real-1", "name": "Real Org"},
-            {"id": "mock-1", "name": "Mock Org"},
-        ]
-
-    def test_save_when_id_already_in_stream_raises_exception(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
-        inner = mocker.Mock(spec=SearchIndexStreamRepository)
-        consumed: list[NormalizedOrganization] = []
-        expected_message = "Duplicate organization id between normalized organizations and mock organizations: dupe-id"
-        inner.save.side_effect = lambda orgs: consumed.extend(orgs)
-
-        mock_org_repo = mocker.Mock(spec=MockOrganizationRepository)
-        mock_org_repo.read_mock_organizations.return_value = [
-            {"id": "dupe-id", "name": "Mock Duplicate"},
-        ]
-
-        repo = MockOrganizationMergerDecorator(
-            decorated=inner,
-            mock_organizations_repository=mock_org_repo,
-        )
-
-        with pytest.raises(RuntimeError, match=expected_message):
-            repo.save(iter([{"id": "dupe-id", "name": "Real Org"}]))
-
-
-class TestEncryptedEndpointsFileRepository:
+class TestEncryptedEndpointsFilesystemRepository:
     def test_save_calls_writer_with_expected_arguments(
         self,
         tmp_path: Path,
@@ -159,9 +111,11 @@ class TestEncryptedEndpointsFileRepository:
         temp_dir = tmp_path / "encrypted-endpoints"
         target_file = tmp_path / "endpoints.json"
         file_writer = mocker.Mock(spec=AtomicFileWriter)
-        endpoints = {1: "encrypted-url-1", 2: "encrypted-url-2"}
+        endpoints = EncryptedEndpoints({"1": "encrypted-url-1", "2": "encrypted-url-2"})
 
-        repo = EncryptedEndpointsFileRepository(output_path=target_file, temp_path=temp_dir, file_writer=file_writer)
+        repo = EncryptedEndpointsFilesystemRepository(
+            output_path=target_file, temp_path=temp_dir, file_writer=file_writer
+        )
         repo.save(endpoints)
 
         file_writer.write.assert_called_once_with(
@@ -181,141 +135,123 @@ class TestEncryptedEndpointsFileRepository:
         file_writer = mocker.Mock(spec=AtomicFileWriter)
         file_writer.write.side_effect = RuntimeError("writer failed")
 
-        repo = EncryptedEndpointsFileRepository(output_path=target_file, temp_path=temp_dir, file_writer=file_writer)
+        repo = EncryptedEndpointsFilesystemRepository(
+            output_path=target_file, temp_path=temp_dir, file_writer=file_writer
+        )
+
+        endpoints = EncryptedEndpoints({"1": "encrypted-url-1"})
 
         with pytest.raises(RuntimeError, match="writer failed"):
-            repo.save({1: "encrypted-url-1"})
+            repo.save(endpoints)
 
 
-class TestMockOrganizationsFileRepo:
-    def test_get_unique_mock_endpoints_parses_string_keys_to_int(self, tmp_path: Path) -> None:
-        mock_file = tmp_path / "mock-addressing.json"
-        mock_file.write_bytes(orjson.dumps({"9999999990000001": "https://mock.example/resource"}))
-
-        repo = MockOrganizationRepository(
-            mock_addressing_path=mock_file, mock_organizations_path=tmp_path / "mock-organizations.json"
-        )
-
-        assert repo.get_unique_mock_endpoints() == {9999999990000001: "https://mock.example/resource"}
-
-    def test_get_unique_mock_endpoints_rejects_colliding_numeric_ids(self, tmp_path: Path) -> None:
-        mock_file = tmp_path / "mock-addressing.json"
-        mock_file.write_bytes(orjson.dumps({"1": "https://a.example", "01": "https://b.example"}))
-
-        repo = MockOrganizationRepository(
-            mock_addressing_path=mock_file, mock_organizations_path=tmp_path / "mock-organizations.json"
-        )
-
-        with pytest.raises(RuntimeError, match="Duplicate endpoint id"):
-            repo.get_unique_mock_endpoints()
-
-    def test_read_mock_organizations_requires_id_field(self, tmp_path: Path) -> None:
+class TestMockNormalizedOrganizationFilesystemReadRepository:
+    def test_get_mock_organizations_raises_when_payload_not_list(self, tmp_path: Path) -> None:
         mock_file = tmp_path / "mock-organizations.json"
-        mock_file.write_bytes(orjson.dumps([{"name": "Missing id"}]))
+        mock_file.write_bytes(orjson.dumps({"id": "9999999990000001", "name": "https://mock.example/resource"}))
 
-        repo = MockOrganizationRepository(
-            mock_addressing_path=tmp_path / "mock-addressing.json", mock_organizations_path=mock_file
-        )
+        repo = MockNormalizedOrganizationFilesystemReadRepository(mock_organizations_path=mock_file)
+        with pytest.raises(ValueError, match="Expected mock organizations JSON array"):
+            repo.get_mock_organizations()
 
-        with pytest.raises(ValueError, match="missing 'id' field"):
-            repo.read_mock_organizations()
+    def test_get_mock_organizations_raises_when_missing_id_field(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-organizations.json"
+        mock_file.write_bytes(orjson.dumps([{"name": "https://mock.example/resource"}]))
 
-    def test_read_mock_organizations_raises_when_file_not_found(self, tmp_path: Path) -> None:
-        repo = MockOrganizationRepository(
+        repo = MockNormalizedOrganizationFilesystemReadRepository(mock_organizations_path=mock_file)
+        with pytest.raises(ValueError, match=r"Invalid mock organization at index 0: missing 'id' field"):
+            repo.get_mock_organizations()
+
+    def test_get_mock_organizations_raises_when_payload_not_dict(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-organizations.json"
+        mock_file.write_bytes(orjson.dumps(["not-a-dict"]))
+
+        repo = MockNormalizedOrganizationFilesystemReadRepository(mock_organizations_path=mock_file)
+        with pytest.raises(ValueError, match="Expected mock organizations to be a list of dicts"):
+            repo.get_mock_organizations()
+
+    def test_get_mock_organizations_raises_when_file_not_found(self, tmp_path: Path) -> None:
+        repo = MockNormalizedOrganizationFilesystemReadRepository(
             mock_organizations_path=tmp_path / "nonexistent.json",
-            mock_addressing_path=tmp_path / "mock-addressing.json",
         )
 
         with pytest.raises(FileNotFoundError, match="Mock organizations file not found"):
-            repo.read_mock_organizations()
+            repo.get_mock_organizations()
 
-    def test_read_mock_organizations_raises_when_payload_not_list(self, tmp_path: Path) -> None:
+    def test_get_mock_organizations_returns_valid_list(self, tmp_path: Path) -> None:
         mock_file = tmp_path / "mock-organizations.json"
-        mock_file.write_bytes(orjson.dumps({"id": "not-a-list"}))
+        mock_organizations = [{"id": "agb:1", "name": "Org 1"}, {"id": "agb:2", "name": "Org 2"}]
+        mock_file.write_bytes(orjson.dumps(mock_organizations))
 
-        repo = MockOrganizationRepository(
+        repo = MockNormalizedOrganizationFilesystemReadRepository(
             mock_organizations_path=mock_file,
-            mock_addressing_path=tmp_path / "mock-addressing.json",
         )
 
-        with pytest.raises(ValueError, match="Expected mock organizations JSON array"):
-            repo.read_mock_organizations()
+        assert repo.get_mock_organizations() == mock_organizations
 
-    def test_read_mock_organizations_returns_valid_list(self, tmp_path: Path) -> None:
-        mock_file = tmp_path / "mock-organizations.json"
-        orgs = [{"id": "agb:1", "name": "Org 1"}, {"id": "agb:2", "name": "Org 2"}]
-        mock_file.write_bytes(orjson.dumps(orgs))
 
-        repo = MockOrganizationRepository(
-            mock_organizations_path=mock_file,
-            mock_addressing_path=tmp_path / "mock-addressing.json",
-        )
+class TestMockRawEndpointsRepository:
+    DVA_MOCK_URL = "https://dva-mock.example"
 
-        assert repo.read_mock_organizations() == orgs
+    def test_find_all_parses_string_keys_to_int(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-endpoints.json"
+        mock_file.write_bytes(orjson.dumps({"9999999990000001": "https://mock.example/resource"}))
 
-    def test_get_unique_mock_endpoints_raises_when_file_not_found(self, tmp_path: Path) -> None:
-        repo = MockOrganizationRepository(
-            mock_organizations_path=tmp_path / "mock-organizations.json",
+        repo = MockRawEndpointsRepository(mock_addressing_path=mock_file, dva_mock_url=self.DVA_MOCK_URL)
+        assert repo.find_all() == {"9999999990000001": "https://mock.example/resource"}
+
+    def test_find_all_resolves_dva_mock_url_placeholder(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-endpoints.json"
+        mock_file.write_bytes(orjson.dumps({"1": "{{DVA_MOCK_URL}}/auth", "2": "https://keep.example/token"}))
+
+        repo = MockRawEndpointsRepository(mock_addressing_path=mock_file, dva_mock_url=self.DVA_MOCK_URL)
+        assert repo.find_all() == {"1": "https://dva-mock.example/auth", "2": "https://keep.example/token"}
+
+    def test_find_all_raises_when_file_not_found(self, tmp_path: Path) -> None:
+        repo = MockRawEndpointsRepository(
             mock_addressing_path=tmp_path / "nonexistent.json",
+            dva_mock_url=self.DVA_MOCK_URL,
         )
-
         with pytest.raises(FileNotFoundError, match="Mock addressing file not found"):
-            repo.get_unique_mock_endpoints()
+            repo.find_all()
 
-    def test_get_unique_mock_endpoints_raises_when_payload_not_dict(self, tmp_path: Path) -> None:
-        mock_file = tmp_path / "mock-addressing.json"
+    def test_find_all_raises_when_payload_not_dict(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-endpoints.json"
         mock_file.write_bytes(orjson.dumps(["not-a-dict"]))
 
-        repo = MockOrganizationRepository(
-            mock_organizations_path=tmp_path / "mock-organizations.json",
-            mock_addressing_path=mock_file,
-        )
-
+        repo = MockRawEndpointsRepository(mock_addressing_path=mock_file, dva_mock_url=self.DVA_MOCK_URL)
         with pytest.raises(ValueError, match="Expected mock addressing JSON object"):
-            repo.get_unique_mock_endpoints()
+            repo.find_all()
 
-    def test_get_unique_mock_endpoints_raises_when_url_is_empty(self, tmp_path: Path) -> None:
-        mock_file = tmp_path / "mock-addressing.json"
+    def test_find_all_raises_when_url_is_empty(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-endpoints.json"
         mock_file.write_bytes(orjson.dumps({"1": ""}))
 
-        repo = MockOrganizationRepository(
-            mock_organizations_path=tmp_path / "mock-organizations.json",
-            mock_addressing_path=mock_file,
-        )
-
+        repo = MockRawEndpointsRepository(mock_addressing_path=mock_file, dva_mock_url=self.DVA_MOCK_URL)
         with pytest.raises(RuntimeError, match="Invalid mock endpoint URL for id"):
-            repo.get_unique_mock_endpoints()
+            repo.find_all()
+
+    def test_find_all_returns_valid_dict(self, tmp_path: Path) -> None:
+        mock_file = tmp_path / "mock-endpoints.json"
+        endpoints = {"1": "https://mock.example/resource", "2": "https://mock.example/token"}
+        mock_file.write_bytes(orjson.dumps({str(endpoint_id): url for endpoint_id, url in endpoints.items()}))
+
+        repo = MockRawEndpointsRepository(mock_addressing_path=mock_file, dva_mock_url=self.DVA_MOCK_URL)
+        assert repo.find_all() == endpoints
 
 
-class TestMockEndpointsRepository:
-    def test_find_all_merges_endpoints_and_replaces_dva_mock_placeholder(
-        self,
-        mocker: MockerFixture,
-    ) -> None:
+class TestZorgABRawEndpointsRepository:
+    def test_find_all_converts_db_endpoints_to_raw(self, mocker: MockerFixture) -> None:
+        from app.db.models import Endpoint
 
-        endpoint_repository = mocker.Mock()
+        endpoint_repository = mocker.Mock(spec=EndpointRepository)
         endpoint_repository.find_all.return_value = [
             Endpoint(id=1, url="https://db.example/auth"),
+            Endpoint(id=2, url="https://db.example/token"),
         ]
 
-        mock_organization_repository = mocker.Mock(spec=MockOrganizationRepository)
-        mock_organization_repository.get_unique_mock_endpoints.return_value = {
-            2: "{{DVA_MOCK_URL}}/resource",
-            3: "https://keep.example/token",
-        }
+        repo = ZorgABRawEndpointsRepository(endpoint_repository=endpoint_repository)
+        result = repo.find_all()
 
-        repository = MockEndpointsRepository(
-            endpoint_repository=endpoint_repository,
-            mock_organization_repository=mock_organization_repository,
-            dva_mock_url="https://dva-mock.example",
-        )
-
-        result = repository.find_all()
-
-        assert [(endpoint.id, endpoint.url) for endpoint in result] == [
-            (1, "https://db.example/auth"),
-            (2, "https://dva-mock.example/resource"),
-            (3, "https://keep.example/token"),
-        ]
+        assert result == {"1": "https://db.example/auth", "2": "https://db.example/token"}
         endpoint_repository.find_all.assert_called_once_with()
-        mock_organization_repository.get_unique_mock_endpoints.assert_called_once_with()

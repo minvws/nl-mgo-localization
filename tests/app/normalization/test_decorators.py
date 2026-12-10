@@ -51,7 +51,7 @@ class TestPopulateMedMijSpecificFields:
 
         return mock_id_string_converter, mock_organization_repository, mock_data_service_repository, mock_logger
 
-    def test_call_populates_data_services_with_external_id_and_endpoint_ids(
+    def test_call_when_providing_role_exists_populates_data_services_with_external_id_and_endpoint_ids(
         self,
         normalized_organization_id: Tuple[IdentifyingFeatureType, str],
         normalized_organization: NormalizedOrganization,
@@ -118,7 +118,7 @@ class TestPopulateMedMijSpecificFields:
             ("organisatie-zonder-suffix", "organisatie-zonder-suffix"),
         ],
     )
-    def test_call_sets_expected_medmij_id(
+    def test_call_when_organization_name_has_medmij_suffix_sets_expected_medmij_id(
         self,
         organization_name: str,
         expected_medmij_id: str,
@@ -309,7 +309,7 @@ class TestRemoveEphemeralFields:
 
 
 class TestDeduplicateAliasesPostProcessor:
-    def test_call_removes_duplicates_and_name(self) -> None:
+    def test_call_removes_name_alias_and_case_insensitive_duplicates(self) -> None:
         normalized_organization_fragment: NormalizedOrganization = {
             "name": "Clinic",
             "aliases": [
@@ -325,22 +325,74 @@ class TestDeduplicateAliasesPostProcessor:
 
         assert normalized_organization_fragment["aliases"] == ["Alt", "Another"]
 
+    # The search_blob is consumed as one text field by Orama QPS; keeping alias order
+    # preserves deterministic term position after the hot zone (care_type, name, city).
+    def test_call_preserves_alias_order_to_keep_search_blob_position_relative_to_hot_zone(
+        self,
+    ) -> None:
+        normalized_organization_fragment: NormalizedOrganization = {
+            "name": "Clinic",
+            "aliases": [
+                "First",
+                "Second",
+                "Third",
+            ],
+        }
+        decorator = DeduplicateAliasesPostProcessor()
+
+        decorator(normalized_organization_fragment)
+
+        assert normalized_organization_fragment["aliases"] == ["First", "Second", "Third"]
+
+    def test_call_when_name_and_aliases_are_missing_sets_empty_aliases(self) -> None:
+        normalized_organization_fragment: NormalizedOrganization = {}
+        decorator = DeduplicateAliasesPostProcessor()
+
+        decorator(normalized_organization_fragment)
+
+        assert normalized_organization_fragment["aliases"] == []
+
 
 class TestCreateSearchBlobFieldPostProcessor:
-    def test_call_handles_missing_enrichment_fields(self, normalized_organization: NormalizedOrganization) -> None:
+    def test_call_builds_search_blob_for_all_fields_and_removes_dots(self) -> None:
+        normalized_organization_fragment: NormalizedOrganization = {
+            "care_type": "Huisarts M.F.",
+            "name": "Praktijk J.C.",
+            "city": "St. Willebrord",
+            "aliases": ["Huisarts J.C. Wauters", "Poli A.B."],
+            "postal_code": "1234AB",
+            "address": "J.C. van Andelweg 2-A",
+        }
+        decorator = CreateSearchBlobFieldPostProcessor()
+
+        decorator(normalized_organization_fragment)
+
+        assert (
+            normalized_organization_fragment["search_blob"]
+            == "Huisarts MF Praktijk JC St Willebrord | Huisarts JC Wauters | Poli AB | 1234AB | JC van Andelweg 2-A"
+        )
+
+    def test_call_handles_missing_enrichment_fields(self) -> None:
         normalized_organization_fragment: NormalizedOrganization = {
             "care_type": "Type",
             "name": "Name",
             "city": "City",
             # aliases missing, postal empty, address missing
         }
-        expected_blob_start = "%s %s %s" % (
-            normalized_organization_fragment["care_type"],
-            normalized_organization_fragment["name"],
-            normalized_organization_fragment["city"],
-        )
         decorator = CreateSearchBlobFieldPostProcessor()
 
         decorator(normalized_organization_fragment)
 
-        assert normalized_organization_fragment["search_blob"].startswith(expected_blob_start)
+        assert normalized_organization_fragment["search_blob"] == "Type Name City |"
+
+    def test_call_without_hot_zone_uses_enrichment_only(self) -> None:
+        normalized_organization_fragment: NormalizedOrganization = {
+            "aliases": ["", "Alias A.B."],
+            "postal_code": "",
+            "address": "J.C. Street 1",
+        }
+        decorator = CreateSearchBlobFieldPostProcessor()
+
+        decorator(normalized_organization_fragment)
+
+        assert normalized_organization_fragment["search_blob"] == "| Alias AB | JC Street 1"

@@ -1,5 +1,8 @@
 # Global application settings
 [app]
+; Deployment environment (development | test | acc | production)
+env=development
+
 # Adapter to use to fetch ZorgAB data  (
 #  mock           | Returns the same data for all requests, with the data services pointing to the mock_base_url
 #  mock_hydrated  | Returns the same data for all requests, with the data actually being hydrated from an actual json response
@@ -13,7 +16,7 @@ addressing_adapter=mock
 # fully qualified base URL that point to the mock dva server
 mock_base_url=http://localhost:8002
 
-# List of cron commands to run automatically as cron task when the application starts.
+# List of commands to run automatically as cron task when the application starts.
 # Each command must be placed on a new line in the format: <task_name> [optional CLI arguments]
 ;on_startup_cron_commands =
 ;    search-index:update --scrape-limit 50
@@ -74,12 +77,13 @@ encryption_public_key_path=secrets/placeholder_jwe_encryption.pub
 ;[search_indexation]
 ; Enable merging mock organizations (Mocky hospital, Interoplab Hospital) into the search index
 ;include_mock_organizations=false
-; Path to mock organizations JSON file containing mock organizations
-;mock_organizations_path=
-; Path to mock addressing JSON file containing endpoint IDs and URLs for mock endpoints
-;mock_addressing_path=
 
 [benchmark]
 ;zorgab_write_output=
 ;zorgab_query_input_path=
 ;zorgab_output_dir=
+
+;[metric]
+;adapter=
+;host=
+;port=

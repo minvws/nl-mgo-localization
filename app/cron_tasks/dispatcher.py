@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 class CronTaskDispatcher:
     async def dispatch(self, task: CronTask) -> Process:
         """Start a cron task subprocess and return the process handle."""
-        command = [sys.executable, "-m", "app.cron", task.name, *task.args]
+        command = [sys.executable, "-m", "app.cli", task.name, *task.args]
 
         try:
             process = await asyncio.create_subprocess_exec(*command)

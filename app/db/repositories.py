@@ -1,6 +1,5 @@
 import json
-from abc import abstractmethod
-from typing import List, Protocol
+from typing import List
 
 import inject
 from sqlalchemy import ScalarSelect
@@ -191,12 +190,7 @@ class IdentifyingFeatureRepository(BaseRepository):
         return self._session.query(IdentifyingFeature).filter_by(import_ref=import_ref).first() is not None
 
 
-class EndpointRepository(Protocol):
-    @abstractmethod
-    def find_all(self) -> List[Endpoint]: ...
-
-
-class DbEndpointRepository(BaseRepository, EndpointRepository):
+class EndpointRepository(BaseRepository):
     def create(
         self,
         url: str,

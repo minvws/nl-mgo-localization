@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Generator
 
 import inject
@@ -9,7 +10,7 @@ from app.config.models import Config
 from app.db.db import Database
 from app.db.repositories import (
     DataServiceRepository,
-    DbEndpointRepository,
+    EndpointRepository,
     IdentifyingFeatureRepository,
     OrganisationRepository,
     SystemRoleRepository,
@@ -59,6 +60,26 @@ def config() -> Config:
     return load_config()
 
 
+@pytest.fixture(scope="session")
+def test_resources_path() -> Path:
+    return Path(__file__).parent / "_resources"
+
+
+@pytest.fixture(scope="session")
+def test_stubs_path(test_resources_path: Path) -> Path:
+    return test_resources_path / "stubs"
+
+
+@pytest.fixture(scope="session")
+def test_snapshots_path(test_resources_path: Path) -> Path:
+    return test_resources_path / "snapshots"
+
+
+@pytest.fixture(scope="session")
+def test_identifier_sources_path(test_resources_path: Path) -> Path:
+    return test_resources_path / "identifier_sources"
+
+
 """ Repository fixtures"""
 
 
@@ -87,6 +108,6 @@ def system_role_repository(db_session: Session) -> SystemRoleRepository:
 
 
 @pytest.fixture(scope="function")
-def endpoint_repository(db_session: Session) -> DbEndpointRepository:
-    repository: DbEndpointRepository = DbEndpointRepository(db_session)
+def endpoint_repository(db_session: Session) -> EndpointRepository:
+    repository: EndpointRepository = EndpointRepository(db_session)
     return repository

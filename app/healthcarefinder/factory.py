@@ -1,4 +1,4 @@
-from logging import Logger
+import logging
 
 import inject
 
@@ -11,12 +11,13 @@ from app.healthcarefinder.zorgab.hydration_service import HydrationService
 from app.healthcarefinder.zorgab.zorgab import ZorgABAdapter
 from app.healthcarefinder.zorgab_mock.zorgab_mock import ZorgABMockHydrationAdapter
 
+logger = logging.getLogger(__name__)
+
 
 class HealthcareFinderAdapterFactory:
-    @inject.autoparams("addressing_service", "logger", "config")
-    def __init__(self, addressing_service: AddressingService, logger: Logger, config: Config):
+    @inject.autoparams("addressing_service", "config")
+    def __init__(self, addressing_service: AddressingService, config: Config):
         self.__addressing_service = addressing_service
-        self.__logger = logger
         self.__config = config
 
     def create(
@@ -33,7 +34,7 @@ class HealthcareFinderAdapterFactory:
                 return mocked_hydration_adapter
 
             case HealthcareAdapterType.mock:
-                mock_healthcarefinder_adapter: HealthcareFinderAdapter = MockHealthcareFinderAdapter()
+                mock_healthcarefinder_adapter: HealthcareFinderAdapter = MockHealthcareFinderAdapter()  # type: ignore[call-arg]
                 return mock_healthcarefinder_adapter
 
             case _:
@@ -48,7 +49,7 @@ class HealthcareFinderAdapterFactory:
             mtls_key_file=self.__config.zorgab.mtls_key_file,
             mtls_chain_file=self.__config.zorgab.mtls_chain_file,
             proxy=self.__config.zorgab.proxy,
-            hydration_service=HydrationService(self.__addressing_service, self.__logger),
-            logger=self.__logger,
+            hydration_service=HydrationService(self.__addressing_service),
+            logger=logger,
             suppress_hydration_errors=self.__config.healthcarefinder.suppress_hydration_errors,
         )

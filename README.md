@@ -63,7 +63,7 @@ A browsable and executable version of the REST API can be found at: http://local
 
 ### Version metadata
 
-The homepage (`/`) only shows the service name and does not render version information from `public/version.json`. The FastAPI application loads this file to determine the OAS version seen in the `/docs` endpoint.
+The homepage (`/`) only shows the service name and does not render version information from `static/version.json`. The FastAPI application loads this file to determine the OAS version seen in the `/docs` endpoint.
 
 ### Makefile
 
@@ -85,6 +85,9 @@ the `uvicorn` section.
 
 ## Dataservice signing
 Dataservice endpoints are always signed and wrapped in a JWE envelope. The public key corresponding to the signing key must be distributed to DVP Proxy for verification. Check `pki_overview.json` for more information about keys.
+
+The exact DVA target envelope and handoff to DVP Proxy are documented in
+[`docs/dva-target-jwe-flow.md`](./docs/dva-target-jwe-flow.md).
 
 ### Automatic key generation (local Docker development)
 When running the application locally in Docker, the entrypoint script (`docker-entrypoint.sh`) automatically generates both signing and encryption keys if they don't exist in the `secrets/` directory. The example config (`app.conf.example`) points to these paths, so the app should work out of the box when using the example config and running in Docker.
@@ -135,28 +138,62 @@ When `search-index:update` runs, mock data can be mixed into the generated searc
 
 
 
-## Cron jobs
-It's possible to run cron or one-off tasks. These jobs are automatically listed in the main cron application.
+## CLI Commands
+
+The application provides a command-line interface (CLI) for running automated tasks. All available commands are automatically discovered and listed by the main CLI module.
+
 
 ```bash
-app@e681803c504a:/src$ python -m app.cron
+python -m app.cli
 ```
 
-Usage: python -m app.cron <command> [args]
+Output:
 
-Commands are added to the `app/cron` directory and should implement the CronCommand interface.
+```text
+Usage: python -m app.cli <command> [args]
+```
 
-### Debugging cron jobs
+New commands can be added by creating a module in `app/cli/commands` that implements the `Command` interface, then registering them in `app/cli/registry.py`.
 
-Cron jobs can be debugged locally using VS Code and `debugpy`.
 
-Start the cron command with debugging enabled:
+### Debugging commands
+
+CLI commands can be debugged locally using VS Code and `debugpy`.
+
+Start the command with the debugger enabled:
 
 ```bash
-python -m debugpy --listen 0.0.0.0:5678 --wait-for-client -m app.cron <command> [args]
+python -m debugpy --listen 0.0.0.0:5678 --wait-for-client -m app.cli <command> [args]
 ```
 
-Then attach the VS Code debugger using the **Attach to debugpy** configuration (see [launch.json](.vscode/launch.json)). Once attached, execution continues and breakpoints will be hit.
+Then attach the VS Code debugger using the **Attach to debugpy** configuration defined in [`launch.json`](.vscode/launch.json). Execution will resume once the debugger is attached, and any configured breakpoints will be hit.
+
+## Monitoring
+
+Metrics are recorded through a `MetricsClient` from the
+[mgo-metric-service](https://github.com/minvws/nl-mgo-metric-service) package.
+The client is wired in the service container with either a no-op or StatsD backend, depending on `[metric]` in
+`app.conf`.
+
+By default, no metrics are emitted: the application binds a `NoopBackend` for the
+metric client, so any metrics are discarded. This is
+the default when the `[metric]` section is omitted from `app.conf` (see
+`app.conf.example`).
+
+To use Grafana, configure a StatsD adapter so metrics are sent to a StatsD
+receiver that Grafana can query. Check out
+[this repository](https://github.com/minvws/nl-mgo-grafana) to provision a grafana dasboard
+to display the metrics registered in this application.
+
+Add the following to `app.conf` (or uncomment and fill in the `[metric]` section in
+`app.conf.example`):
+
+```ini
+[metric]
+adapter=statsd
+host=host.docker.internal
+port=8125
+```
 
 ## Documentation
 

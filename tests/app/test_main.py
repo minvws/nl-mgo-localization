@@ -4,14 +4,14 @@ from fastapi import FastAPI
 from pytest_mock import MockerFixture
 
 from app.config.models import Config
-from app.cron_tasks import CronTask, CronTaskOrchestrator
+from app.cron_tasks import CronCommands, CronTaskOrchestrator
 from app.main import create_fastapi_app, lifespan, run_uvicorn
-from tests.utils import clear_bindings, configure_bindings
+from tests.utils import clear_bindings, configure_bindings, load_config
 
 
 def test_it_calls_inject_configure_when_no_injector_configured(mocker: MockerFixture) -> None:
     clear_bindings()
-    mock_get_config = mocker.patch("app.main.get_config")
+    mock_get_config = mocker.patch("app.main.get_config", return_value=load_config())
     mock_inject = mocker.patch("inject.configure")
 
     with pytest.raises(inject.InjectorException):
@@ -30,18 +30,24 @@ def test_it_does_not_call_inject_configure_when_injector_configured(mocker: Mock
     mock_inject.assert_not_called()
 
 
-def test_run_uvicorn_calls_get_uvicorn_params_with_app_conf(mocker: MockerFixture) -> None:
-    mock_get_config = mocker.patch("app.main.get_config")
-    mocker.patch("uvicorn.run")
+def test_run_uvicorn_passes_uvicorn_settings_from_config(mocker: MockerFixture, config: Config) -> None:
+    mocker.patch("app.main.get_config", return_value=config)
+    mock_uvicorn_run = mocker.patch("uvicorn.run")
 
     run_uvicorn()
 
-    mock_get_config.assert_called_once_with(config_file="app.conf")
+    mock_uvicorn_run.assert_called_once_with(
+        "app.main:create_fastapi_app",
+        host=config.uvicorn.host,
+        port=config.uvicorn.port,
+        reload=config.uvicorn.reload,
+    )
 
 
 @pytest.mark.asyncio
 async def test_lifespan_starts_cron_tasks_and_sets_app_state(mocker: MockerFixture, config: Config) -> None:
     config.app.on_startup_cron_commands = ["search-index:update --scrape-limit 1"]
+    expected_tasks = CronCommands(config.app.on_startup_cron_commands).to_cron_tasks()
 
     orchestrator = mocker.Mock(spec=CronTaskOrchestrator)
 
@@ -53,8 +59,6 @@ async def test_lifespan_starts_cron_tasks_and_sets_app_state(mocker: MockerFixtu
     app = FastAPI()
     async with lifespan(app):
         pass
-
-    expected_tasks = [CronTask("search-index:update", ["--scrape-limit", "1"])]
 
     orchestrator.start.assert_called_once_with(expected_tasks)
     assert app.state.cron_tasks is orchestrator.orchestrated_tasks

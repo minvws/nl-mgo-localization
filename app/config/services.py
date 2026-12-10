@@ -11,8 +11,6 @@ RawConfigDict: TypeAlias = dict[SectionName, SectionDict]
 
 
 class AppConfigLoader:
-    DEFAULT_SECTION = "default"
-
     def __init__(
         self,
         config_parser: ConfigParser,

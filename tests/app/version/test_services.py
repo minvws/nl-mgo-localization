@@ -9,6 +9,7 @@ from pytest_mock import MockerFixture
 from app.main import create_fastapi_app
 from app.version.models import VersionInfo
 from app.version.services import read_version_info
+from tests.utils import configure_bindings
 
 invalid_version_info = [
     ("", JSONDecodeError),
@@ -59,6 +60,6 @@ def test_app_version(faker: Faker) -> None:
     def config_callable(binder: inject.Binder) -> None:
         binder.bind(VersionInfo, VersionInfo(version=version, git_ref=git_ref))
 
-    inject.configure(clear=True, config=config_callable)
+    configure_bindings(config_callable)
 
     assert create_fastapi_app().version == version

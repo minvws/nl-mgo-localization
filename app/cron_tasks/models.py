@@ -7,7 +7,7 @@ from typing_extensions import Self
 
 @dataclass(frozen=True)
 class CronTask:
-    """Represents a task that runs via `python -m app.cron <name>`."""
+    """Represents a task that runs via `python -m app.cli <name>`."""
 
     name: str
     args: Sequence[str] = ()

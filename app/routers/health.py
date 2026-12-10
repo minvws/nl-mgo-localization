@@ -13,7 +13,7 @@ router = APIRouter()
     "/health",
     summary="Check the health of the application",
 )
-def health(
+def get_health(
     db: Database = resolve_instance(Database),
     healthcare_finder_adapter: HealthcareFinderAdapter = resolve_instance(HealthcareFinderAdapter),
 ) -> HealthResponse:
